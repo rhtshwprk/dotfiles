@@ -320,11 +320,12 @@ jl() {
         mkdir -p "$JOURNAL_DIR"
     fi
     
-    local days_offset=${1:-0}  # Default to 0 if no parameter provided
+    local days_offset=${1#+}
+    days_offset=${days_offset:-0}
     local target_date
     
     # On macOS, use -v flag for date adjustment
-    if [[ $days_offset -ge 0 ]]; then
+    if [ "$(echo "$days_offset > 0" | bc -l)" -eq 1 ]; then
         target_date=$(date -v "+${days_offset}d" +%d_%m_%Y)
     else
         # Remove the minus sign for -v flag
@@ -340,6 +341,16 @@ jl() {
     fi
     
     vim +star "$FILEPATH"
+
+    builtin cd "$JOURNAL_DIR"
+
+    {
+        git add . &&
+        git commit -m "add/update $FILENAME" &&
+        git push
+    } &>/dev/null &!
+
+    builtin cd - &>/dev/null
 }
 
 jlg() {
