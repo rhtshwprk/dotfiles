@@ -25,3 +25,5 @@ alias gci='gcloud compute instances'
 alias gstart='gcloud compute instances start'
 alias gstop='gcloud compute instances stop --async'
 alias sahej_unlock='adb -s "24081FDF60023L" shell input keyevent 26 && sleep 0.5 && adb -s "24081FDF60023L" shell input touchscreen swipe 500 1000 500 0 100 && sleep 0.5 && adb -s "24081FDF60023L" shell input text 5412 && adb -s "24081FDF60023L" shell input keyevent 66'
+alias notes="cd /Users/akshat/Documents/MyCodes/Stimuler/notion"
+

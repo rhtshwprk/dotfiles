@@ -335,27 +335,22 @@ jl() {
     
     local FILENAME="${target_date}.txt"
     local FILEPATH="$JOURNAL_DIR/$FILENAME"
+    local existed_before=false
+    [ -f "$FILEPATH" ] && existed_before=true && content_before=$(cat "$FILEPATH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/N;/^\n$/D')
     
-    if [[ ! -f "$FILEPATH" ]]; then
-        touch "$FILEPATH"
-    fi
-
-    # Store the initial modification time
-    local mod_time_before=$(stat -f "%m" "$FILEPATH")
-
     vim +star "$FILEPATH"
-
-    # Check the modification time after vim exits
-    local mod_time_after=$(stat -f "%m" "$FILEPATH")
-
-    # Only run git commands if the file was modified
-    if [ "$mod_time_before" != "$mod_time_after" ]; then
-        builtin cd "$JOURNAL_DIR"
-        {
-            git add . && git commit -m "add/update $FILENAME" && git push
-        } &> /dev/null &|
-        builtin cd - &> /dev/null
+    
+    local action="create"
+    if $existed_before; then
+        content_after=$(cat "$FILEPATH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | sed '/^$/N;/^\n$/D')
+        [ "$content_before" = "$content_after" ] && return
+        action="update"
     fi
+    builtin cd "$JOURNAL_DIR"
+    {
+        git add . && git commit -m "$action: $FILENAME" && git push
+    } &> /dev/null &|
+    builtin cd - &> /dev/null
 }
 
 jls() {
