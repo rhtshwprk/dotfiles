@@ -57,7 +57,7 @@ akp() {
 	if [[ $(ip address | grep 192 | head -n1 | awk '{print $2}' | cut -f3 -d.) == 1 ]]; then
 		akp_ip='192.168.1.11'
 	else	
-		akp_ip='192.168.0.118'
+		akp_ip='192.168.0.134'
 	fi
 	ssh akp@$akp_ip "osascript -e 'display notification \"$@\" with title \"HEADS UP!\"'"
 	# ssh akp@$akp_ip "gsettings set org.gnome.desktop.notifications show-banners true; DISPLAY=:0 notify-send 'HEADS UP!' \"$@\""
@@ -295,21 +295,61 @@ ec2reboot() {
 }
 
 gwa() {
-    git worktree add ../$1
-    builtin cd ../$1
-    git branch -u origin/$1 $1
+    if [[ $# -eq 0 ]]
+    then
+        echo "Error: Branch name required"
+        echo "Usage: gwa <branch_name>"
+        return 1
+    fi
+
+    local branch="$1"
+
+    # If worktree exists, just cd to it and update
+    if git worktree list | grep -q "../$branch"
+    then
+        echo "Worktree exists, switching to it..."
+        builtin cd "../$branch"
+        git fetch origin &>/dev/null &!
+        return 0
+    fi
+
+    # Create new worktree and set it up
+    git worktree add "../$branch" || return 1
+    builtin cd "../$branch"
+    git branch -u "origin/$branch" "$branch"
     git fetch origin
-    git reset --hard origin/$1
-    cd .
-    echo "Added worktree for branch $1"
+    git reset --hard "origin/$branch"
+
+    echo "Added worktree for branch $branch"
 }
 
 gwd() {
+    # Check if we're in a git directory
+    if ! git rev-parse --git-dir > /dev/null 2>&1; then
+        echo "Error: Not in a git repository"
+        return 1
+    fi
+    
     local branch_name=$(basename $(pwd))
-    git add .
-    git reset --hard
+    
+    # Check for modified files
+    if ! git diff-index --quiet HEAD --
+    then
+        echo "Warning: Modified files detected"
+        read "confirm?Do you want to proceed with discarding changes? (y/N) "
+        if [[ ! $confirm =~ ^[Yy]$ ]]
+        then
+            echo "Operation cancelled"
+            return 1
+        fi
+    fi
+    
+    # Remove the worktree
+    git worktree remove . --force
+    
+    # Change to main directory
     builtin cd ../main
-    git worktree remove ../$branch_name
+    
     echo "Removed worktree for branch $branch_name"
 }
 
