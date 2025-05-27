@@ -141,12 +141,12 @@ source $ZSH/oh-my-zsh.sh
 # alias zshconfig="mate ~/.zshrc"
 # alias ohmyzsh="mate ~/.oh-my-zsh"
 
-if [ -f ~/.zsh_aliases ]; then
-    . ~/.zsh_aliases
-fi
-
 if [ -f ~/.zsh_functions ]; then
     . ~/.zsh_functions
+fi
+
+if [ -f ~/.zsh_aliases ]; then
+    . ~/.zsh_aliases
 fi
 
 export PYENV_ROOT="$HOME/.pyenv"
@@ -168,7 +168,7 @@ export NVM_DIR="$HOME/.nvm"
 
 source /opt/homebrew/opt/chruby/share/chruby/chruby.sh
 source /opt/homebrew/opt/chruby/share/chruby/auto.sh
-chruby ruby-3.2.2
+chruby ruby-3.4.2
 
 HISTSIZE=999999999
 SAVEHIST=$HISTSIZE
@@ -210,7 +210,7 @@ export SDKMAN_DIR="$HOME/.sdkman"
 # unset __conda_setup
 # <<< conda initialize <<<
 
-export PATH="$HOME/.cargo/bin:$PATH"
+export PATH="$HOME/.cargo/bin:$HOME/.pub-cache/bin:$PATH"
 
 # ZVM
 export ZVM_INSTALL="$HOME/.zvm/self"

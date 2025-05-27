@@ -1,9 +1,3 @@
-cd() {
-    if builtin cd "$@"; then
-        clear -x
-        ls
-    fi
-}
 
 gc() {
     # Get the URL from clipboard
@@ -41,30 +35,41 @@ gc() {
 }
 
 mkd() {
-	mkdir -p "$@" && cd "$_";
+	mkdir -p "$@" && cd "$@";
 }
 
 which() {
-    builtin which "$@" | bat -ppl zsh
+    if command -v bat >/dev/null 2>&1; then
+        builtin which "$@" | bat -ppl zsh
+    else
+        builtin which "$@"
+    fi
 }
 
 where () {
-    builtin where "$@" | bat -ppl zsh
+    if command -v bat >/dev/null 2>&1; then
+        builtin where "$@" | bat -ppl zsh
+    else
+        builtin where "$@"
+    fi
 }
 
 akp() {
 	akp_ip=''
-	if [[ $(ip address | grep 192 | head -n1 | awk '{print $2}' | cut -f3 -d.) == 1 ]]; then
-		akp_ip='192.168.1.11'
+	# macOS compatible way to get IP address
+	local_ip=$(ifconfig | grep "inet 192" | head -n1 | awk '{print $2}')
+	if [[ $(echo "$local_ip" | cut -f3 -d.) == 1 ]]; then
+		akp_ip='192.168.1.12'
 	else	
 		akp_ip='192.168.0.134'
 	fi
-	ssh akp@$akp_ip "osascript -e 'display notification \"$@\" with title \"HEADS UP!\"'"
-	# ssh akp@$akp_ip "gsettings set org.gnome.desktop.notifications show-banners true; DISPLAY=:0 notify-send 'HEADS UP!' \"$@\""
+	# Properly escape the notification text
+	escaped_text=$(printf '%q' "$*")
+	ssh "akp@$akp_ip" "osascript -e 'display notification \"$escaped_text\" with title \"HEADS UP!\"'"
 }
 
 fs() {
-	if ncdu --color dark -rr -x --exclude .git --exclude node_modules -b /dev/null > /dev/null 2>&1
+	if command -v ncdu >/dev/null 2>&1 && ncdu --color dark -rr -x --exclude .git --exclude node_modules -b /dev/null > /dev/null 2>&1
 	then
 		local arg=-sbh 
 	else
@@ -79,7 +84,12 @@ fs() {
 }
 
 openvlc() {
-    ls | sort -n | grep -E "\.(mp3|mp4|mkv|avi)$" | tail -n+"${1:-0}" | tr '\n' '\0' | xargs -0 vlc 1>/dev/null 2>&1 &
+    if ! command -v vlc >/dev/null 2>&1; then
+        echo "Error: VLC is not installed"
+        return 1
+    fi
+    find . -maxdepth 1 \( -name "*.mp3" -o -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) -print0 | 
+        sort -zn | tail -zn+"${1:-1}" | xargs -0 vlc 1>/dev/null 2>&1 &
     disown
 }
 
@@ -91,11 +101,29 @@ cd() {
 }
 
 ym() {
-    yt-dlp -f 'ba' -x --audio-format mp3 --geo-bypass --embed-thumbnail --add-metadata --xattrs "$(pbpaste)"  -o '%(title)s.%(ext)s'
+    if ! command -v yt-dlp >/dev/null 2>&1; then
+        echo "Error: yt-dlp is not installed. Install with: brew install yt-dlp"
+        return 1
+    fi
+    local url=$(pbpaste)
+    if [[ ! "$url" =~ ^https?:// ]]; then
+        echo "Error: Invalid URL in clipboard"
+        return 1
+    fi
+    yt-dlp -f 'ba' -x --audio-format mp3 --geo-bypass --embed-thumbnail --add-metadata --xattrs "$url"  -o '%(title)s.%(ext)s'
 }
 
 yv() {
-    yt-dlp -f 'bv*+ba' --merge-output-format mp4 --geo-bypass --embed-sub --embed-thumbnail --add-metadata --xattrs "$(pbpaste | tr -d '\n')" -o '%(title)s.%(ext)s'
+    if ! command -v yt-dlp >/dev/null 2>&1; then
+        echo "Error: yt-dlp is not installed. Install with: brew install yt-dlp"
+        return 1
+    fi
+    local url=$(pbpaste | tr -d '\n')
+    if [[ ! "$url" =~ ^https?:// ]]; then
+        echo "Error: Invalid URL in clipboard"
+        return 1
+    fi
+    yt-dlp -f 'bv*+ba' --merge-output-format mp4 --geo-bypass --embed-sub --embed-thumbnail --add-metadata --xattrs "$url" -o '%(title)s.%(ext)s'
 }
 
 files() {
@@ -103,20 +131,26 @@ files() {
 
 	echo
 	
-	total_minutes=$(find . -maxdepth ${1:-3} -type f | parallel -j+0 --no-notice "ffprobe -v quiet -of csv=p=0 -show_entries format=duration {} 2>/dev/null" | awk '{s+=$1} END {print int(s/60)}')
+	if command -v ffprobe >/dev/null 2>&1 && command -v parallel >/dev/null 2>&1; then
+	    total_minutes=$(find . -maxdepth ${1:-3} -type f | parallel -j+0 --no-notice "ffprobe -v quiet -of csv=p=0 -show_entries format=duration {} 2>/dev/null" | awk '{s+=$1} END {print int(s/60)}')
 
-    hours=$((total_minutes / 60))
-    minutes=$((total_minutes % 60))
-    
-    if [[ $hours -gt 0 ]]; then
-        echo "$hours hours $minutes minutes"
-    else
-        echo "$minutes minutes"
-    fi
+	    hours=$((total_minutes / 60))
+	    minutes=$((total_minutes % 60))
+	    
+	    if [[ $hours -gt 0 ]]; then
+	        echo "$hours hours $minutes minutes"
+	    else
+	        echo "$minutes minutes"
+	    fi
+	fi
 }
 
 countLines() {
-    find . -name "*.$1" | sed 's/.*/"&"/' | xargs  wc -l | sort -n
+    if [[ -z "$1" ]]; then
+        echo "Usage: countLines <extension>"
+        return 1
+    fi
+    find . -name "*.$1" -print0 | xargs -0 wc -l | sort -n
 }
 
 trimFilenames() {
@@ -144,7 +178,7 @@ trimFilenames() {
     done
     
     # Find common prefix
-    prefix="${base_names[1]}"
+    prefix="${base_names[0]}"
     for name in "${base_names[@]}"; do
       while [[ "$name" != "$prefix"* ]]; do
         prefix="${prefix%?}"
@@ -153,7 +187,7 @@ trimFilenames() {
     done
     
     # Find common suffix
-    suffix="${base_names[1]}"
+    suffix="${base_names[0]}"
     for name in "${base_names[@]}"; do
       while [[ "$name" != *"$suffix" ]]; do
         suffix="${suffix#?}"
@@ -162,10 +196,10 @@ trimFilenames() {
     done
     
     # Rename files
-    for i in {1..${#files[@]}}; do
-      original="${files[i]}"
-      base="${base_names[i]}"
-      ext="${extensions[i]}"
+    for i in "${!files[@]}"; do
+      original="${files[$i]}"
+      base="${base_names[$i]}"
+      ext="${extensions[$i]}"
     
       # Remove common prefix and suffix
       new_base="${base#"$prefix"}"
@@ -173,7 +207,7 @@ trimFilenames() {
       new_name="${new_base}${ext}"
     
       # Rename the file if the new name is different
-      if [[ "$original" != "$new_name" ]]; then
+      if [[ "$original" != "$new_name" ]] && [[ -n "$new_base" ]]; then
         mv -- "$original" "$new_name"
         echo "Renamed '$original' to '$new_name'"
       fi
@@ -184,26 +218,21 @@ gd() {
     git diff HEAD~$1 HEAD~$2 ${@:3}
 }
 
-ec2ls() {
-    # Get all AWS regions
+ec2ls () {
     regions=$(aws ec2 describe-regions --output json | jq -r '.Regions[].RegionName')
-
-    # Check if regions were successfully retrieved
     if [ -z "$regions" ]; then
-        echo "Error: Failed to retrieve AWS regions. Please check your AWS CLI configuration."
+	echo "Error: Failed to retrieve AWS regions. Please check your AWS CLI configuration."
         exit 1
     fi
-
-    # Process all regions in parallel
     echo "$regions" | parallel --will-cite -j 0 '
-        region={}
-        instance_count=$(aws ec2 describe-instances --region "$region" --query "length(Reservations[].Instances[])" --output text)
-        
-        if [ "$instance_count" -gt 0 ]; then
-            echo "Region: $region"
-            aws ec2 describe-instances --region "$region" --query "Reservations[].Instances[].[InstanceId,join(\`,\`,Tags[?Key==\`Name\`].Value),State.Name,PublicIpAddress,PrivateIpAddress]" --output table --no-cli-pager --color off
-            echo ""
-        fi
+	region={}
+	instance_count=$(aws ec2 describe-instances --region "$region" --filters "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" --query "length(Reservations[].Instances[])" --output text)
+
+	if [ "$instance_count" -gt 0 ]; then
+	    echo "Region: $region"
+	    aws ec2 describe-instances --region "$region" --filters "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" --query "Reservations[].Instances[].[InstanceId,join(\`,\`,Tags[?Key==\`Name\`].Value),State.Name,PublicIpAddress,PrivateIpAddress,InstanceType]" --output table --no-cli-pager --color off
+	    echo ""
+	fi
     '
 }
 
@@ -294,32 +323,30 @@ ec2reboot() {
     fi
 }
 
-gwa() {
+gwa () {
     if [[ $# -eq 0 ]]
     then
         echo "Error: Branch name required"
         echo "Usage: gwa <branch_name>"
         return 1
     fi
-
     local branch="$1"
+    local safe_branch="${branch//\//_}"  # Replace all / with _
 
-    # If worktree exists, just cd to it and update
-    if git worktree list | grep -q "../$branch"
+    if git worktree list | grep -q "../$safe_branch"
     then
         echo "Worktree exists, switching to it..."
-        builtin cd "../$branch"
-        git fetch origin &>/dev/null &!
+        builtin cd "../$safe_branch"
+        git fetch origin &> /dev/null &|
         return 0
     fi
 
-    # Create new worktree and set it up
-    git worktree add "../$branch" || return 1
-    builtin cd "../$branch"
+    git worktree add "../$safe_branch" "$branch" || return 1
+    builtin cd "../$safe_branch"
     git branch -u "origin/$branch" "$branch"
     git fetch origin
     git reset --hard "origin/$branch"
-
+    git branch -u "origin/$branch" "$branch"
     echo "Added worktree for branch $branch"
 }
 
@@ -365,7 +392,7 @@ jl() {
     local target_date
     
     # On macOS, use -v flag for date adjustment
-    if [ "$(echo "$days_offset > 0" | bc -l)" -eq 1 ]; then
+    if [[ $days_offset -gt 0 ]]; then
         target_date=$(date -v "+${days_offset}d" +%d_%m_%Y)
     else
         # Remove the minus sign for -v flag
