@@ -210,13 +210,15 @@ export SDKMAN_DIR="$HOME/.sdkman"
 # unset __conda_setup
 # <<< conda initialize <<<
 
-export PATH="$HOME/.cargo/bin:$HOME/.pub-cache/bin:$PATH"
+export PATH="$HOME/.claude/local:$HOME/.cargo/bin:$HOME/.pub-cache/bin:$PATH"
 
 # ZVM
 export ZVM_INSTALL="$HOME/.zvm/self"
 export PATH="$PATH:$HOME/.zvm/bin"
-export PATH="$PATH:$ZVM_INSTALL/"
+export PATH="$PATH:$ZVM_INSTALL"
 export TERM=xterm-256color
 
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
+alias claude="/Users/akshat/.claude/local/claude"
+

@@ -59,7 +59,7 @@ akp() {
 	# macOS compatible way to get IP address
 	local_ip=$(ifconfig | grep "inet 192" | head -n1 | awk '{print $2}')
 	if [[ $(echo "$local_ip" | cut -f3 -d.) == 1 ]]; then
-		akp_ip='192.168.1.12'
+		akp_ip='192.168.1.5'
 	else	
 		akp_ip='192.168.0.134'
 	fi
@@ -93,7 +93,7 @@ openvlc() {
     disown
 }
 
-cd() {
+c() {
     if builtin cd "$@"; then
         clear -x
         ls -Grt
@@ -324,30 +324,269 @@ ec2reboot() {
 }
 
 gwa () {
-    if [[ $# -eq 0 ]]
-    then
+    if [[ $# -eq 0 ]]; then
         echo "Error: Branch name required"
         echo "Usage: gwa <branch_name>"
         return 1
     fi
-    local branch="$1"
-    local safe_branch="${branch//\//_}"  # Replace all / with _
 
-    if git worktree list | grep -q "../$safe_branch"
-    then
-        echo "Worktree exists, switching to it..."
-        builtin cd "../$safe_branch"
-        git fetch origin &> /dev/null &|
+    local branch="$1"
+    local safe_branch="${branch//\//_}"
+
+    # Validate branch name
+    if [[ ! "$branch" =~ ^[a-zA-Z0-9/_.-]+$ ]]; then
+        echo "Error: Invalid branch name. Use only alphanumeric characters, /, _, ., and -"
+        return 1
+    fi
+
+    # Check if we're in a git repository
+    if ! git rev-parse --git-dir &>/dev/null; then
+        echo "Error: Not in a git repository"
+        return 1
+    fi
+
+    # Get repository root and current directory info
+    local repo_root=$(git rev-parse --show-toplevel)
+    local current_dir=$(pwd)
+    local relative_path="${current_dir#$repo_root}"
+
+    # Get current branch and commit info
+    local current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+    local current_commit=$(git rev-parse HEAD 2>/dev/null)
+
+    if [[ -z "$current_branch" ]] || [[ -z "$current_commit" ]]; then
+        echo "Error: Could not determine current branch or commit"
+        return 1
+    fi
+
+    # Determine the base worktree directory
+    local worktree_base=""
+    if git worktree list | grep -q " (bare)$"; then
+        # We're in a bare repository setup
+        worktree_base="$repo_root"
+    else
+        # Regular repository - go one level up
+        worktree_base="$(dirname "$repo_root")"
+    fi
+
+    local new_worktree_path="$worktree_base/$safe_branch"
+
+    # Check if worktree already exists
+    if git worktree list | grep -q "$new_worktree_path"; then
+        echo "→ Worktree already exists for branch '$branch'"
+        local target_dir="$new_worktree_path$relative_path"
+        if [[ -d "$target_dir" ]]; then
+            builtin cd "$target_dir"
+            echo "→ Switched to: $target_dir"
+        else
+            builtin cd "$new_worktree_path"
+            echo "→ Switched to: $new_worktree_path"
+        fi
+        # Use subshell to suppress job control messages
+        (git fetch origin &>/dev/null &)
         return 0
     fi
 
-    git worktree add "../$safe_branch" "$branch" || return 1
-    builtin cd "../$safe_branch"
-    git branch -u "origin/$branch" "$branch"
-    git fetch origin
-    git reset --hard "origin/$branch"
-    git branch -u "origin/$branch" "$branch"
-    echo "Added worktree for branch $branch"
+    # Check for uncommitted changes
+    local has_staged=false
+    local has_unstaged=false
+    local has_untracked=false
+
+    if ! git diff --cached --quiet; then
+        has_staged=true
+    fi
+
+    if ! git diff --quiet; then
+        has_unstaged=true
+    fi
+
+    if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
+        has_untracked=true
+    fi
+
+    # Create temporary directory for patches
+    local temp_dir=""
+    if [[ "$has_staged" == true ]] || [[ "$has_unstaged" == true ]] || [[ "$has_untracked" == true ]]; then
+        temp_dir=$(mktemp -d)
+        trap "rm -rf '$temp_dir'" EXIT ERR
+
+        echo "→ Saving current state..."
+
+        # Save staged changes with binary support
+        if [[ "$has_staged" == true ]]; then
+            git diff --cached --binary > "$temp_dir/staged.patch"
+            echo "  • Staged changes saved"
+        fi
+
+        # Save unstaged changes with binary support
+        if [[ "$has_unstaged" == true ]]; then
+            git diff --binary > "$temp_dir/unstaged.patch"
+            echo "  • Unstaged changes saved"
+        fi
+
+        # Save untracked files more robustly
+        if [[ "$has_untracked" == true ]]; then
+            # Use git archive-like approach for untracked files
+            git ls-files --others --exclude-standard -z | \
+                tar --null -cf "$temp_dir/untracked.tar" --files-from=- 2>/dev/null || {
+                    echo "  ⚠ Some untracked files could not be saved"
+                }
+            [[ -f "$temp_dir/untracked.tar" ]] && echo "  • Untracked files saved"
+        fi
+
+        # Save submodule states if any
+        if [[ -f .gitmodules ]]; then
+            git submodule status > "$temp_dir/submodules.state"
+            echo "  • Submodule states saved"
+        fi
+    fi
+
+    # Fetch latest from origin
+    if ! git remote | grep -q origin; then
+        echo "→ No origin remote found, skipping fetch"
+    else
+        echo -n "→ Fetching from origin... "
+        if git fetch origin --quiet 2>/dev/null; then
+            echo "done"
+        else
+            echo "skipped (offline or error)"
+        fi
+    fi
+
+    # Check if target branch exists (local or remote)
+    local branch_ref=""
+    if git rev-parse --verify "$branch" &>/dev/null; then
+        branch_ref="$branch"
+        echo "→ Found existing local branch: $branch"
+    elif git rev-parse --verify "origin/$branch" &>/dev/null; then
+        branch_ref="origin/$branch"
+        echo "→ Found branch on origin: $branch"
+    else
+        echo "→ Will create new branch: $branch"
+    fi
+
+    # Create worktree
+    echo -n "→ Creating worktree... "
+    if [[ -n "$branch_ref" ]]; then
+        # Branch exists, but we still want to base it on current commit
+        git worktree add "$new_worktree_path" -b "$branch" "$current_commit" --force 2>/dev/null || {
+            # If branch already exists, create with a temporary name then switch
+            local temp_branch="tmp-$-$RANDOM"
+            git worktree add "$new_worktree_path" -b "$temp_branch" "$current_commit" &>/dev/null || {
+                echo "failed"
+                echo "Error: Could not create worktree"
+                return 1
+            }
+            builtin cd "$new_worktree_path"
+            git branch -f "$branch" "$current_commit" &>/dev/null
+            git checkout "$branch" &>/dev/null
+            git branch -D "$temp_branch" &>/dev/null
+        }
+    else
+        # New branch
+        git worktree add "$new_worktree_path" -b "$branch" "$current_commit" &>/dev/null || {
+            echo "failed"
+            echo "Error: Could not create worktree"
+            return 1
+        }
+    fi
+    echo "done"
+
+    # Change to the new worktree's equivalent directory
+    local target_dir="$new_worktree_path$relative_path"
+    if [[ ! -d "$target_dir" ]]; then
+        mkdir -p "$target_dir" 2>/dev/null || true
+    fi
+
+    if [[ -d "$target_dir" ]]; then
+        builtin cd "$target_dir"
+    else
+        builtin cd "$new_worktree_path"
+    fi
+
+    # Apply saved changes
+    if [[ -n "$temp_dir" ]]; then
+        echo "→ Applying saved changes..."
+
+        # We need to be at the worktree root to apply patches correctly
+        pushd "$new_worktree_path" > /dev/null
+
+        # Apply staged changes
+        if [[ -f "$temp_dir/staged.patch" ]] && [[ -s "$temp_dir/staged.patch" ]]; then
+            if git apply --cached --whitespace=nowarn "$temp_dir/staged.patch" 2>/dev/null; then
+                echo "  ✓ Staged changes applied"
+            else
+                # Try to apply as unstaged if staged fails
+                if git apply --whitespace=nowarn "$temp_dir/staged.patch" 2>/dev/null; then
+                    echo "  ⚠ Staged changes applied as unstaged"
+                else
+                    echo "  ✗ Could not apply staged changes"
+                fi
+            fi
+        fi
+
+        # Apply unstaged changes
+        if [[ -f "$temp_dir/unstaged.patch" ]] && [[ -s "$temp_dir/unstaged.patch" ]]; then
+            if git apply --whitespace=nowarn "$temp_dir/unstaged.patch" 2>/dev/null; then
+                echo "  ✓ Unstaged changes applied"
+            else
+                echo "  ✗ Could not apply unstaged changes"
+                # Optionally save failed patches
+                cp "$temp_dir/unstaged.patch" "$new_worktree_path/.git/failed-unstaged.patch"
+                echo "    (saved to .git/failed-unstaged.patch)"
+            fi
+        fi
+
+        # Restore untracked files
+        if [[ -f "$temp_dir/untracked.tar" ]] && [[ -s "$temp_dir/untracked.tar" ]]; then
+            if tar -xf "$temp_dir/untracked.tar" 2>/dev/null; then
+                echo "  ✓ Untracked files copied"
+            else
+                echo "  ✗ Could not copy some untracked files"
+            fi
+        fi
+
+        # Restore submodule states
+        if [[ -f "$temp_dir/submodules.state" ]]; then
+            echo "  ℹ Submodules: run 'git submodule update --init' if needed"
+        fi
+
+        popd > /dev/null
+
+        # Return to the target directory if we moved
+        if [[ "$PWD" != "$target_dir" ]] && [[ -d "$target_dir" ]]; then
+            builtin cd "$target_dir"
+        fi
+    fi
+
+    # Summary
+    echo ""
+    echo "✅ Worktree created successfully!"
+    echo "   Branch: $branch"
+    echo "   Based on: $current_branch @ $(git rev-parse --short $current_commit)"
+    echo "   Location: $new_worktree_path"
+
+    if [[ "$relative_path" != "" ]]; then
+        echo "   Current: $(pwd)"
+    fi
+
+    # Show brief status only if there are changes
+    local status_output=$(git status --short)
+    if [[ -n "$status_output" ]]; then
+        echo ""
+        echo "Working tree status:"
+        echo "$status_output" | head -5
+        local line_count=$(echo "$status_output" | wc -l)
+        if [[ $line_count -gt 5 ]]; then
+            echo "... and $((line_count - 5)) more files"
+        fi
+    fi
+
+    # Set up tracking branch if it exists on remote
+    if git ls-remote --heads origin "$branch" 2>/dev/null | grep -q "$branch"; then
+        git branch --set-upstream-to="origin/$branch" "$branch" 2>/dev/null && \
+            echo "   Tracking: origin/$branch" || true
+    fi
 }
 
 gwd() {
