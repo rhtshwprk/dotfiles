@@ -222,3 +222,10 @@ export TERM=xterm-256color
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 alias claude="/Users/akshat/.claude/local/claude"
 
+# bunv
+export PATH="$PATH:$HOME/.bunv/bin"
+
+
+# bun completions
+[ -s "/Users/akshat/.bunv/versions/1.2.19/_bun" ] && source "/Users/akshat/.bunv/versions/1.2.19/_bun"
+

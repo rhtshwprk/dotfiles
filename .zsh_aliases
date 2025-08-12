@@ -1,10 +1,11 @@
-alias notes="cd /Users/akshat/Documents/MyCodes/Stimuler/notion"
-alias res='cd /Users/akshat/Documents/Resources'
-alias sl='cd /Users/akshat/Documents/MyCodes/Stimuler'
-alias doc='cd /Users/akshat/Documents'
-alias fl='cd /Users/akshat/Documents/MyCodes/Stimuler/flutter-app'
-alias dow='cd /Users/akshat/Downloads'
-alias bk='cd /Users/akshat/Documents/MyCodes/Stimuler/backend'
+alias notes="cd $HOME/Documents/MyCodes/Stimuler/notion"
+alias res="cd $HOME/Documents/Resources"
+alias sl="cd $HOME/Documents/MyCodes/Stimuler"
+alias doc="cd $HOME/Documents"
+alias fl="cd $HOME/Documents/MyCodes/Stimuler/flutter-app"
+alias dow="cd $HOME/Downloads"
+alias bk="cd $HOME/Documents/MyCodes/Stimuler/backend-api"
+alias mc="cd $HOME/Documents/MyCodes"
 alias ..='cd ..'
 
 alias zshrc='vim ~/.zshrc; exec zsh'
@@ -35,6 +36,5 @@ alias gci='gcloud compute instances'
 alias gstart='gcloud compute instances start'
 alias gstop='gcloud compute instances stop --async'
 
-# Removed hardcoded passwords for security. Use environment variables or secure storage instead.
-# Example: alias unlock_akarshi='adb -s RFCX208QN3J shell input text $AKARSHI_PIN'
+alias ec2ls="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $HOME/Documents/MyCodes/personal_scripts/python/ec2_list.py"
 

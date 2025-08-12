@@ -214,26 +214,42 @@ trimFilenames() {
     done
 }
 
-gd() {
-    git diff HEAD~$1 HEAD~$2 ${@:3}
-}
+gd () {
+  # ───────────── defaults ─────────────
+  if [[ $# -eq 0 ]]; then                 # gd        → last commit vs its parent
+    git diff HEAD~1 HEAD
+    return
+  fi
 
-ec2ls () {
-    regions=$(aws ec2 describe-regions --output json | jq -r '.Regions[].RegionName')
-    if [ -z "$regions" ]; then
-	echo "Error: Failed to retrieve AWS regions. Please check your AWS CLI configuration."
-        exit 1
+  local _num='^[0-9]+$'                   # helper: numeric test
+
+  # ───────── OFFSET(S) MODE ────────────
+  #  ➜ gd N         → HEAD~N .. HEAD~(N-1)
+  #  ➜ gd A B       → HEAD~A .. HEAD~B
+  if [[ $1 =~ $_num ]]; then
+    if [[ $# -eq 1 ]]; then               # single offset
+      local a=$1
+      (( a == 0 )) && { echo "Offset must be > 0"; return 1; }
+      local b=$(( a - 1 ))
+      git diff "HEAD~${a}" "HEAD~${b}" "${@:2}"
+    else                                   # two offsets
+      local a=$1 b=$2
+      shift 2
+      git diff "HEAD~${a}" "HEAD~${b}" "$@"
     fi
-    echo "$regions" | parallel --will-cite -j 0 '
-	region={}
-	instance_count=$(aws ec2 describe-instances --region "$region" --filters "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" --query "length(Reservations[].Instances[])" --output text)
+    return
+  fi
 
-	if [ "$instance_count" -gt 0 ]; then
-	    echo "Region: $region"
-	    aws ec2 describe-instances --region "$region" --filters "Name=instance-state-name,Values=pending,running,shutting-down,stopping,stopped" --query "Reservations[].Instances[].[InstanceId,join(\`,\`,Tags[?Key==\`Name\`].Value),State.Name,PublicIpAddress,PrivateIpAddress,InstanceType]" --output table --no-cli-pager --color off
-	    echo ""
-	fi
-    '
+  # ──────── REF / SHA MODE ─────────────
+  #  ➜ gd <sha>     → <sha>^ .. <sha>
+  #  ➜ gd A B       → A .. B
+  local ref1=$1 ref2=$2
+  if [[ -z $ref2 ]]; then
+    git diff "${ref1}^" "$ref1" "${@:2}"
+  else
+    shift 2
+    git diff "$ref1" "$ref2" "$@"
+  fi
 }
 
 ec2start() {
@@ -324,6 +340,311 @@ ec2reboot() {
 }
 
 gwa () {
+	# Check for --force-copy flag
+	local force_copy=false
+	local branch=""
+	
+	if [[ $# -eq 0 ]]
+	then
+		echo "Error: Branch name required"
+		echo "Usage: gwa <branch_name> [--force-copy]"
+		return 1
+	elif [[ $# -eq 1 ]]
+	then
+		branch="$1"
+	elif [[ $# -eq 2 ]]
+	then
+		if [[ "$1" == "--force-copy" ]]
+		then
+			branch="$2"
+			force_copy=true
+		elif [[ "$2" == "--force-copy" ]]
+		then
+			branch="$1"
+			force_copy=true
+		else
+			echo "Error: Invalid arguments"
+			echo "Usage: gwa <branch_name> [--force-copy]"
+			return 1
+		fi
+	else
+		echo "Error: Too many arguments"
+		echo "Usage: gwa <branch_name> [--force-copy]"
+		return 1
+	fi
+	
+	local safe_branch="${branch//\//_}" 
+	if [[ ! "$branch" =~ ^[a-zA-Z0-9/_.-]+$ ]]
+	then
+		echo "Error: Invalid branch name. Use only alphanumeric characters, /, _, ., and -"
+		return 1
+	fi
+	if ! git rev-parse --git-dir &> /dev/null
+	then
+		echo "Error: Not in a git repository"
+		return 1
+	fi
+	local repo_root=$(git rev-parse --show-toplevel) 
+	local current_dir=$(pwd) 
+	local relative_path="${current_dir#$repo_root}" 
+	local current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) 
+	local current_commit=$(git rev-parse HEAD 2>/dev/null) 
+	if [[ -z "$current_branch" ]] || [[ -z "$current_commit" ]]
+	then
+		echo "Error: Could not determine current branch or commit"
+		return 1
+	fi
+	local worktree_base="" 
+	if git worktree list | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q " (bare)$"
+	then
+		worktree_base="$repo_root" 
+	else
+		worktree_base="$(dirname "$repo_root")" 
+	fi
+	local new_worktree_path="$worktree_base/$safe_branch" 
+	if git worktree list | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q "$new_worktree_path"
+	then
+		echo "→ Worktree already exists for branch '$branch'"
+		local target_dir="$new_worktree_path$relative_path" 
+		if [[ -d "$target_dir" ]]
+		then
+			builtin cd "$target_dir"
+			echo "→ Switched to: $target_dir"
+		else
+			builtin cd "$new_worktree_path"
+			echo "→ Switched to: $new_worktree_path"
+		fi
+		(
+			git fetch origin &> /dev/null &
+		)
+		return 0
+	fi
+	local has_staged=false 
+	local has_unstaged=false 
+	local has_untracked=false 
+	if ! git diff --cached --quiet
+	then
+		has_staged=true 
+	fi
+	if ! git diff --quiet
+	then
+		has_unstaged=true 
+	fi
+	if [[ -n "$(git ls-files --others --exclude-standard)" ]]
+	then
+		has_untracked=true 
+	fi
+	local temp_dir="" 
+	if [[ "$has_staged" == true ]] || [[ "$has_unstaged" == true ]] || [[ "$has_untracked" == true ]]
+	then
+		temp_dir=$(mktemp -d) 
+		trap "rm -rf '$temp_dir'" EXIT ERR
+		echo "→ Saving current state..."
+		if [[ "$has_staged" == true ]]
+		then
+			git diff --cached --binary > "$temp_dir/staged.patch"
+			echo "  • Staged changes saved"
+		fi
+		if [[ "$has_unstaged" == true ]]
+		then
+			git diff --binary > "$temp_dir/unstaged.patch"
+			echo "  • Unstaged changes saved"
+		fi
+		if [[ "$has_untracked" == true ]]
+		then
+			git ls-files --others --exclude-standard -z | tar --null -cf "$temp_dir/untracked.tar" --files-from=- 2> /dev/null || {
+				echo "  ⚠ Some untracked files could not be saved"
+			}
+			[[ -f "$temp_dir/untracked.tar" ]] && echo "  • Untracked files saved"
+		fi
+		if [[ -f .gitmodules ]]
+		then
+			git submodule status > "$temp_dir/submodules.state"
+			echo "  • Submodule states saved"
+		fi
+	fi
+	if ! git remote | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q origin
+	then
+		echo "→ No origin remote found, skipping fetch"
+	else
+		echo -n "→ Fetching from origin... "
+		if git fetch origin --quiet 2> /dev/null
+		then
+			echo "done"
+		else
+			echo "skipped (offline or error)"
+		fi
+	fi
+	
+	# Determine the base commit for the new worktree
+	local branch_ref=""
+	local base_commit=""
+	local use_remote=false
+	
+	if git rev-parse --verify "$branch" &> /dev/null
+	then
+		branch_ref="$branch" 
+		if [[ "$force_copy" == true ]]
+		then
+			base_commit="$current_commit"
+			echo "→ Found existing local branch: $branch (force-copying from current branch)"
+		else
+			base_commit="$branch"
+			echo "→ Found existing local branch: $branch"
+		fi
+	elif git rev-parse --verify "origin/$branch" &> /dev/null
+	then
+		branch_ref="origin/$branch"
+		if [[ "$force_copy" == true ]]
+		then
+			base_commit="$current_commit"
+			echo "→ Found branch on origin: $branch (force-copying from current branch)"
+		else
+			base_commit="origin/$branch"
+			use_remote=true
+			echo "→ Found branch on origin: $branch (will checkout remote branch)"
+		fi
+	else
+		base_commit="$current_commit"
+		echo "→ Will create new branch: $branch (based on current branch)"
+	fi
+	
+	echo -n "→ Creating worktree... "
+	if [[ -n "$branch_ref" ]]
+	then
+		if [[ "$use_remote" == true ]]
+		then
+			# Checkout from remote branch
+			git worktree add "$new_worktree_path" -b "$branch" "$base_commit" 2> /dev/null || {
+				# If branch already exists locally, just checkout the remote
+				git worktree add "$new_worktree_path" "$branch" 2> /dev/null || {
+					echo "failed"
+					echo "Error: Could not create worktree"
+					return 1
+				}
+			}
+		else
+			# Use the specified base commit
+			git worktree add "$new_worktree_path" -b "$branch" "$base_commit" --force 2> /dev/null || {
+				local temp_branch="tmp-$-$RANDOM" 
+				git worktree add "$new_worktree_path" -b "$temp_branch" "$base_commit" &> /dev/null || {
+					echo "failed"
+					echo "Error: Could not create worktree"
+					return 1
+				}
+				builtin cd "$new_worktree_path"
+				git branch -f "$branch" "$base_commit" &> /dev/null
+				git checkout "$branch" &> /dev/null
+				git branch -D "$temp_branch" &> /dev/null
+			}
+		fi
+	else
+		git worktree add "$new_worktree_path" -b "$branch" "$base_commit" &> /dev/null || {
+			echo "failed"
+			echo "Error: Could not create worktree"
+			return 1
+		}
+	fi
+	echo "done"
+	
+	local target_dir="$new_worktree_path$relative_path" 
+	if [[ ! -d "$target_dir" ]]
+	then
+		mkdir -p "$target_dir" 2> /dev/null || true
+	fi
+	if [[ -d "$target_dir" ]]
+	then
+		builtin cd "$target_dir"
+	else
+		builtin cd "$new_worktree_path"
+	fi
+	
+	# Only apply saved changes if we're not using the remote branch directly
+	# or if force_copy is true
+	if [[ -n "$temp_dir" ]] && ([[ "$use_remote" != true ]] || [[ "$force_copy" == true ]])
+	then
+		echo "→ Applying saved changes..."
+		pushd "$new_worktree_path" > /dev/null
+		if [[ -f "$temp_dir/staged.patch" ]] && [[ -s "$temp_dir/staged.patch" ]]
+		then
+			if git apply --cached --whitespace=nowarn "$temp_dir/staged.patch" 2> /dev/null
+			then
+				echo "  ✓ Staged changes applied"
+			else
+				if git apply --whitespace=nowarn "$temp_dir/staged.patch" 2> /dev/null
+				then
+					echo "  ⚠ Staged changes applied as unstaged"
+				else
+					echo "  ✗ Could not apply staged changes"
+				fi
+			fi
+		fi
+		if [[ -f "$temp_dir/unstaged.patch" ]] && [[ -s "$temp_dir/unstaged.patch" ]]
+		then
+			if git apply --whitespace=nowarn "$temp_dir/unstaged.patch" 2> /dev/null
+			then
+				echo "  ✓ Unstaged changes applied"
+			else
+				echo "  ✗ Could not apply unstaged changes"
+				cp "$temp_dir/unstaged.patch" "$new_worktree_path/.git/failed-unstaged.patch"
+				echo "    (saved to .git/failed-unstaged.patch)"
+			fi
+		fi
+		if [[ -f "$temp_dir/untracked.tar" ]] && [[ -s "$temp_dir/untracked.tar" ]]
+		then
+			if tar -xf "$temp_dir/untracked.tar" 2> /dev/null
+			then
+				echo "  ✓ Untracked files copied"
+			else
+				echo "  ✗ Could not copy some untracked files"
+			fi
+		fi
+		if [[ -f "$temp_dir/submodules.state" ]]
+		then
+			echo "  ℹ Submodules: run 'git submodule update --init' if needed"
+		fi
+		popd > /dev/null
+		if [[ "$PWD" != "$target_dir" ]] && [[ -d "$target_dir" ]]
+		then
+			builtin cd "$target_dir"
+		fi
+	fi
+	
+	echo ""
+	echo "✅ Worktree created successfully!"
+	echo "   Branch: $branch"
+	if [[ "$use_remote" == true ]] && [[ "$force_copy" != true ]]
+	then
+		echo "   Based on: origin/$branch @ $(git rev-parse --short $base_commit)"
+	else
+		echo "   Based on: $current_branch @ $(git rev-parse --short $current_commit)"
+	fi
+	echo "   Location: $new_worktree_path"
+	if [[ "$relative_path" != "" ]]
+	then
+		echo "   Current: $(pwd)"
+	fi
+	
+	local status_output=$(git status --short) 
+	if [[ -n "$status_output" ]]
+	then
+		echo ""
+		echo "Working tree status:"
+		echo "$status_output" | head -5
+		local line_count=$(echo "$status_output" | wc -l) 
+		if [[ $line_count -gt 5 ]]
+		then
+			echo "... and $((line_count - 5)) more files"
+		fi
+	fi
+	
+	if git ls-remote --heads origin "$branch" 2> /dev/null | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q "$branch"
+	then
+		git branch --set-upstream-to="origin/$branch" "$branch" 2> /dev/null && echo "   Tracking: origin/$branch" || true
+	fi
+}
+
+gwa1 () {
     if [[ $# -eq 0 ]]; then
         echo "Error: Branch name required"
         echo "Usage: gwa <branch_name>"
@@ -732,3 +1053,49 @@ jlg () {
     done
 }
 
+ecr_login() {
+    if [ $# -ne 1 ]; then
+        echo "Usage: ecr_login <region>"
+        echo "Example: ecr_login us-east-1"
+        return 1
+    fi
+
+    local region=$1
+    local account_id=$(aws sts get-caller-identity --query Account --output text 2>/dev/null)
+    
+    if [ -z "$account_id" ]; then
+        echo "Error: Failed to get AWS account ID. Please check your AWS credentials."
+        return 1
+    fi
+
+    echo "Logging into ECR in region $region..."
+    aws ecr get-login-password --region "$region" | sudo docker login --username AWS --password-stdin "${account_id}.dkr.ecr.${region}.amazonaws.com"
+}
+
+gb() {
+    # Check if we're in a git repository
+    if ! git rev-parse --git-dir >/dev/null 2>&1; then
+        echo "Error: Not in a git repository"
+        return 1
+    fi
+    
+    # Check if origin remote exists
+    if ! git remote | grep -q '^origin$'; then
+        echo "Error: No 'origin' remote found"
+        return 1
+    fi
+    
+    # Fetch with error handling
+    echo "Fetching from origin...\n"
+    if ! git fetch --all 2>/dev/null; then
+        echo "Warning: Failed to fetch from remote (network issue or access denied)"
+        echo "Showing cached remote branches:"
+        echo ""
+    fi
+    
+    # List branches, remove 'origin/' prefix, format in columns
+    git for-each-ref --sort=-committerdate --format='%(refname:short)|%(committerdate:short)|%(contents:subject)|%(objectname:short)' refs/remotes/origin | \
+        grep -v HEAD | \
+        sed 's/^origin\///' | \
+        column -t -s '|'
+}
