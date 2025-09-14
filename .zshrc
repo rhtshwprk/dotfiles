@@ -229,3 +229,7 @@ export PATH="$PATH:$HOME/.bunv/bin"
 # bun completions
 [ -s "/Users/akshat/.bunv/versions/1.2.19/_bun" ] && source "/Users/akshat/.bunv/versions/1.2.19/_bun"
 
+# custom binaries in HOME
+export PATH="$PATH:$HOME/bin"
+
+export PATH="/Applications/Postgres.app/Contents/Versions/latest/bin:$PATH"

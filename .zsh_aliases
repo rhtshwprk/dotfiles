@@ -1,12 +1,12 @@
-alias notes="cd $HOME/Documents/MyCodes/Stimuler/notion"
-alias res="cd $HOME/Documents/Resources"
-alias sl="cd $HOME/Documents/MyCodes/Stimuler"
-alias doc="cd $HOME/Documents"
-alias fl="cd $HOME/Documents/MyCodes/Stimuler/flutter-app"
-alias dow="cd $HOME/Downloads"
-alias bk="cd $HOME/Documents/MyCodes/Stimuler/backend-api"
-alias mc="cd $HOME/Documents/MyCodes"
-alias ..='cd ..'
+alias notes="c $HOME/Documents/MyCodes/Stimuler/notion"
+alias res="c $HOME/Documents/Resources"
+alias sl="c $HOME/Documents/MyCodes/Stimuler"
+alias doc="c $HOME/Documents"
+alias fl="c $HOME/Documents/MyCodes/Stimuler/flutter-app"
+alias dow="c $HOME/Downloads"
+alias bk="c $HOME/Documents/MyCodes/Stimuler/backend-api"
+alias mc="c $HOME/Documents/MyCodes"
+alias ..='c ..'
 
 alias zshrc='vim ~/.zshrc; exec zsh'
 alias aliases='vim ~/.zsh_aliases; exec zsh'
@@ -37,4 +37,9 @@ alias gstart='gcloud compute instances start'
 alias gstop='gcloud compute instances stop --async'
 
 alias ec2ls="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $HOME/Documents/MyCodes/personal_scripts/python/ec2_list.py"
+alias vpc_search="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $HOME/Documents/MyCodes/personal_scripts/python/vpc-services-checker.py"
+
+alias cld='claude --dangerously-skip-permissions'
+
+alias gl='git log'
 

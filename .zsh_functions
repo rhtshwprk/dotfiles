@@ -61,7 +61,7 @@ akp() {
 	if [[ $(echo "$local_ip" | cut -f3 -d.) == 1 ]]; then
 		akp_ip='192.168.1.5'
 	else	
-		akp_ip='192.168.0.134'
+		akp_ip='192.168.0.193'
 	fi
 	# Properly escape the notification text
 	escaped_text=$(printf '%q' "$*")
@@ -644,272 +644,6 @@ gwa () {
 	fi
 }
 
-gwa1 () {
-    if [[ $# -eq 0 ]]; then
-        echo "Error: Branch name required"
-        echo "Usage: gwa <branch_name>"
-        return 1
-    fi
-
-    local branch="$1"
-    local safe_branch="${branch//\//_}"
-
-    # Validate branch name
-    if [[ ! "$branch" =~ ^[a-zA-Z0-9/_.-]+$ ]]; then
-        echo "Error: Invalid branch name. Use only alphanumeric characters, /, _, ., and -"
-        return 1
-    fi
-
-    # Check if we're in a git repository
-    if ! git rev-parse --git-dir &>/dev/null; then
-        echo "Error: Not in a git repository"
-        return 1
-    fi
-
-    # Get repository root and current directory info
-    local repo_root=$(git rev-parse --show-toplevel)
-    local current_dir=$(pwd)
-    local relative_path="${current_dir#$repo_root}"
-
-    # Get current branch and commit info
-    local current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
-    local current_commit=$(git rev-parse HEAD 2>/dev/null)
-
-    if [[ -z "$current_branch" ]] || [[ -z "$current_commit" ]]; then
-        echo "Error: Could not determine current branch or commit"
-        return 1
-    fi
-
-    # Determine the base worktree directory
-    local worktree_base=""
-    if git worktree list | grep -q " (bare)$"; then
-        # We're in a bare repository setup
-        worktree_base="$repo_root"
-    else
-        # Regular repository - go one level up
-        worktree_base="$(dirname "$repo_root")"
-    fi
-
-    local new_worktree_path="$worktree_base/$safe_branch"
-
-    # Check if worktree already exists
-    if git worktree list | grep -q "$new_worktree_path"; then
-        echo "→ Worktree already exists for branch '$branch'"
-        local target_dir="$new_worktree_path$relative_path"
-        if [[ -d "$target_dir" ]]; then
-            builtin cd "$target_dir"
-            echo "→ Switched to: $target_dir"
-        else
-            builtin cd "$new_worktree_path"
-            echo "→ Switched to: $new_worktree_path"
-        fi
-        # Use subshell to suppress job control messages
-        (git fetch origin &>/dev/null &)
-        return 0
-    fi
-
-    # Check for uncommitted changes
-    local has_staged=false
-    local has_unstaged=false
-    local has_untracked=false
-
-    if ! git diff --cached --quiet; then
-        has_staged=true
-    fi
-
-    if ! git diff --quiet; then
-        has_unstaged=true
-    fi
-
-    if [[ -n "$(git ls-files --others --exclude-standard)" ]]; then
-        has_untracked=true
-    fi
-
-    # Create temporary directory for patches
-    local temp_dir=""
-    if [[ "$has_staged" == true ]] || [[ "$has_unstaged" == true ]] || [[ "$has_untracked" == true ]]; then
-        temp_dir=$(mktemp -d)
-        trap "rm -rf '$temp_dir'" EXIT ERR
-
-        echo "→ Saving current state..."
-
-        # Save staged changes with binary support
-        if [[ "$has_staged" == true ]]; then
-            git diff --cached --binary > "$temp_dir/staged.patch"
-            echo "  • Staged changes saved"
-        fi
-
-        # Save unstaged changes with binary support
-        if [[ "$has_unstaged" == true ]]; then
-            git diff --binary > "$temp_dir/unstaged.patch"
-            echo "  • Unstaged changes saved"
-        fi
-
-        # Save untracked files more robustly
-        if [[ "$has_untracked" == true ]]; then
-            # Use git archive-like approach for untracked files
-            git ls-files --others --exclude-standard -z | \
-                tar --null -cf "$temp_dir/untracked.tar" --files-from=- 2>/dev/null || {
-                    echo "  ⚠ Some untracked files could not be saved"
-                }
-            [[ -f "$temp_dir/untracked.tar" ]] && echo "  • Untracked files saved"
-        fi
-
-        # Save submodule states if any
-        if [[ -f .gitmodules ]]; then
-            git submodule status > "$temp_dir/submodules.state"
-            echo "  • Submodule states saved"
-        fi
-    fi
-
-    # Fetch latest from origin
-    if ! git remote | grep -q origin; then
-        echo "→ No origin remote found, skipping fetch"
-    else
-        echo -n "→ Fetching from origin... "
-        if git fetch origin --quiet 2>/dev/null; then
-            echo "done"
-        else
-            echo "skipped (offline or error)"
-        fi
-    fi
-
-    # Check if target branch exists (local or remote)
-    local branch_ref=""
-    if git rev-parse --verify "$branch" &>/dev/null; then
-        branch_ref="$branch"
-        echo "→ Found existing local branch: $branch"
-    elif git rev-parse --verify "origin/$branch" &>/dev/null; then
-        branch_ref="origin/$branch"
-        echo "→ Found branch on origin: $branch"
-    else
-        echo "→ Will create new branch: $branch"
-    fi
-
-    # Create worktree
-    echo -n "→ Creating worktree... "
-    if [[ -n "$branch_ref" ]]; then
-        # Branch exists, but we still want to base it on current commit
-        git worktree add "$new_worktree_path" -b "$branch" "$current_commit" --force 2>/dev/null || {
-            # If branch already exists, create with a temporary name then switch
-            local temp_branch="tmp-$-$RANDOM"
-            git worktree add "$new_worktree_path" -b "$temp_branch" "$current_commit" &>/dev/null || {
-                echo "failed"
-                echo "Error: Could not create worktree"
-                return 1
-            }
-            builtin cd "$new_worktree_path"
-            git branch -f "$branch" "$current_commit" &>/dev/null
-            git checkout "$branch" &>/dev/null
-            git branch -D "$temp_branch" &>/dev/null
-        }
-    else
-        # New branch
-        git worktree add "$new_worktree_path" -b "$branch" "$current_commit" &>/dev/null || {
-            echo "failed"
-            echo "Error: Could not create worktree"
-            return 1
-        }
-    fi
-    echo "done"
-
-    # Change to the new worktree's equivalent directory
-    local target_dir="$new_worktree_path$relative_path"
-    if [[ ! -d "$target_dir" ]]; then
-        mkdir -p "$target_dir" 2>/dev/null || true
-    fi
-
-    if [[ -d "$target_dir" ]]; then
-        builtin cd "$target_dir"
-    else
-        builtin cd "$new_worktree_path"
-    fi
-
-    # Apply saved changes
-    if [[ -n "$temp_dir" ]]; then
-        echo "→ Applying saved changes..."
-
-        # We need to be at the worktree root to apply patches correctly
-        pushd "$new_worktree_path" > /dev/null
-
-        # Apply staged changes
-        if [[ -f "$temp_dir/staged.patch" ]] && [[ -s "$temp_dir/staged.patch" ]]; then
-            if git apply --cached --whitespace=nowarn "$temp_dir/staged.patch" 2>/dev/null; then
-                echo "  ✓ Staged changes applied"
-            else
-                # Try to apply as unstaged if staged fails
-                if git apply --whitespace=nowarn "$temp_dir/staged.patch" 2>/dev/null; then
-                    echo "  ⚠ Staged changes applied as unstaged"
-                else
-                    echo "  ✗ Could not apply staged changes"
-                fi
-            fi
-        fi
-
-        # Apply unstaged changes
-        if [[ -f "$temp_dir/unstaged.patch" ]] && [[ -s "$temp_dir/unstaged.patch" ]]; then
-            if git apply --whitespace=nowarn "$temp_dir/unstaged.patch" 2>/dev/null; then
-                echo "  ✓ Unstaged changes applied"
-            else
-                echo "  ✗ Could not apply unstaged changes"
-                # Optionally save failed patches
-                cp "$temp_dir/unstaged.patch" "$new_worktree_path/.git/failed-unstaged.patch"
-                echo "    (saved to .git/failed-unstaged.patch)"
-            fi
-        fi
-
-        # Restore untracked files
-        if [[ -f "$temp_dir/untracked.tar" ]] && [[ -s "$temp_dir/untracked.tar" ]]; then
-            if tar -xf "$temp_dir/untracked.tar" 2>/dev/null; then
-                echo "  ✓ Untracked files copied"
-            else
-                echo "  ✗ Could not copy some untracked files"
-            fi
-        fi
-
-        # Restore submodule states
-        if [[ -f "$temp_dir/submodules.state" ]]; then
-            echo "  ℹ Submodules: run 'git submodule update --init' if needed"
-        fi
-
-        popd > /dev/null
-
-        # Return to the target directory if we moved
-        if [[ "$PWD" != "$target_dir" ]] && [[ -d "$target_dir" ]]; then
-            builtin cd "$target_dir"
-        fi
-    fi
-
-    # Summary
-    echo ""
-    echo "✅ Worktree created successfully!"
-    echo "   Branch: $branch"
-    echo "   Based on: $current_branch @ $(git rev-parse --short $current_commit)"
-    echo "   Location: $new_worktree_path"
-
-    if [[ "$relative_path" != "" ]]; then
-        echo "   Current: $(pwd)"
-    fi
-
-    # Show brief status only if there are changes
-    local status_output=$(git status --short)
-    if [[ -n "$status_output" ]]; then
-        echo ""
-        echo "Working tree status:"
-        echo "$status_output" | head -5
-        local line_count=$(echo "$status_output" | wc -l)
-        if [[ $line_count -gt 5 ]]; then
-            echo "... and $((line_count - 5)) more files"
-        fi
-    fi
-
-    # Set up tracking branch if it exists on remote
-    if git ls-remote --heads origin "$branch" 2>/dev/null | grep -q "$branch"; then
-        git branch --set-upstream-to="origin/$branch" "$branch" 2>/dev/null && \
-            echo "   Tracking: origin/$branch" || true
-    fi
-}
-
 gwd() {
     # Check if we're in a git directory
     if ! git rev-parse --git-dir > /dev/null 2>&1; then
@@ -1073,29 +807,286 @@ ecr_login() {
 }
 
 gb() {
-    # Check if we're in a git repository
-    if ! git rev-parse --git-dir >/dev/null 2>&1; then
+    # Check if in a git repository
+    if ! git rev-parse --git-dir > /dev/null 2>&1; then
         echo "Error: Not in a git repository"
         return 1
     fi
-    
-    # Check if origin remote exists
+
+    # Check for origin remote
     if ! git remote | grep -q '^origin$'; then
         echo "Error: No 'origin' remote found"
         return 1
     fi
-    
-    # Fetch with error handling
-    echo "Fetching from origin...\n"
-    if ! git fetch --all 2>/dev/null; then
+
+    # Parse arguments
+    local show_all=false
+    if [[ "$1" == "--all" ]]; then
+        show_all=true
+    fi
+
+    echo "Fetching from origin..."
+    echo ""
+
+    # Try to fetch from remote
+    if ! git fetch --all --quiet 2>/dev/null; then
         echo "Warning: Failed to fetch from remote (network issue or access denied)"
         echo "Showing cached remote branches:"
         echo ""
     fi
-    
-    # List branches, remove 'origin/' prefix, format in columns
-    git for-each-ref --sort=-committerdate --format='%(refname:short)|%(committerdate:short)|%(contents:subject)|%(objectname:short)' refs/remotes/origin | \
-        grep -v HEAD | \
-        sed 's/^origin\///' | \
-        column -t -s '|'
+
+    # Get current branch
+    local current_branch=$(git rev-parse --abbrev-ref HEAD)
+
+    # Header
+    echo "RECENTLY UPDATED BRANCHES (sorted by last activity)"
+    printf '═%.0s' {1..195}
+    echo ""
+    echo ""
+
+    # Column headers with proper spacing
+    printf "%-63s %-18s %-91s %s\n" "Branch" "Updated" "Commit Message" "SHA"
+    printf '─%.0s' {1..195}
+    echo ""
+
+    # Get current timestamp for relative time calculation
+    local current_timestamp=$(date +%s)
+
+    # Process branches - FIXED: Using process substitution to avoid subshell
+    local branch_count=0
+    local total_branches=0
+    local max_branches=15
+
+    if [[ "$show_all" == true ]]; then
+        max_branches=999999
+    fi
+
+    # Track seen branches to avoid duplicates
+    declare -A seen_branches
+
+    # CRITICAL FIX: Use process substitution instead of pipe to avoid subshell
+    while IFS='|' read -r source branch timestamp date subject sha; do
+
+        # Skip HEAD and other symbolic refs
+        if [[ "$branch" == *"HEAD"* ]]; then
+            continue
+        fi
+
+        # Clean up branch name (remove origin/ prefix for display)
+        local display_branch="$branch"
+        if [[ "$branch" == origin/* ]]; then
+            display_branch="${branch#origin/}"
+        fi
+
+        # Skip problematic branch names
+        if [[ "$display_branch" == "origin" ]] || [[ "$display_branch" == "heads/origin" ]]; then
+            continue
+        fi
+
+        # Skip if we've already seen this branch name (deduplication now works!)
+        if [[ -n "${seen_branches[$display_branch]}" ]]; then
+            continue
+        fi
+        seen_branches[$display_branch]=1
+
+        total_branches=$((total_branches + 1))
+
+        if [[ $branch_count -ge $max_branches ]]; then
+            continue
+        fi
+
+        branch_count=$((branch_count + 1))
+
+        # Calculate relative time
+        local time_diff=$((current_timestamp - timestamp))
+        local relative_time=""
+
+        # Show relative time only if less than a week (604800 seconds)
+        if [[ $time_diff -lt 604800 ]]; then
+            if [[ $time_diff -lt 60 ]]; then
+                if [[ $time_diff -eq 1 ]]; then
+                    relative_time="1 second ago"
+                else
+                    relative_time="$time_diff seconds ago"
+                fi
+            elif [[ $time_diff -lt 3600 ]]; then
+                local minutes=$((time_diff / 60))
+                if [[ $minutes -eq 1 ]]; then
+                    relative_time="1 minute ago"
+                else
+                    relative_time="$minutes minutes ago"
+                fi
+            elif [[ $time_diff -lt 86400 ]]; then
+                local hours=$((time_diff / 3600))
+                if [[ $hours -eq 1 ]]; then
+                    relative_time="1 hour ago"
+                else
+                    relative_time="$hours hours ago"
+                fi
+            else
+                local days=$((time_diff / 86400))
+                if [[ $days -eq 1 ]]; then
+                    relative_time="1 day ago"
+                else
+                    relative_time="$days days ago"
+                fi
+            fi
+        else
+            # For branches older than a week, show absolute date
+            relative_time="$date"
+        fi
+
+        # Truncate commit message if needed (leaving space for other columns)
+        local max_subject_length=90
+        if [[ ${#subject} -gt $max_subject_length ]]; then
+            subject="${subject:0:$max_subject_length}..."
+        fi
+
+        # Format and print the row
+        printf "%-63s %-18s %-91s %s\n" "$display_branch" "$relative_time" "$subject" "$sha"
+
+    done < <(
+        # Process substitution starts here - this runs in a separate process
+        # but the while loop stays in the main shell
+        {
+            git for-each-ref --sort=-committerdate \
+                --format='local|%(refname:short)|%(committerdate:unix)|%(committerdate:short)|%(contents:subject)|%(objectname:short)' \
+                refs/heads/
+            git for-each-ref --sort=-committerdate \
+                --format='remote|%(refname:short)|%(committerdate:unix)|%(committerdate:short)|%(contents:subject)|%(objectname:short)' \
+                refs/remotes/origin/
+        } | sort -t'|' -k3 -rn
+    )
+
+    echo ""
+
+    # Now branch_count and total_branches have correct values!
+    if [[ "$show_all" == false ]] && [[ $total_branches -gt $max_branches ]]; then
+        echo "[Showing top $branch_count branches. Use --all to see all $total_branches branches]"
+    elif [[ $total_branches -gt 0 ]]; then
+        echo "[Total branches: $total_branches]"
+    fi
+
+    printf '═%.0s' {1..195}
+    echo ""
+    echo ""
+    echo "Current branch: $current_branch"
 }
+
+al() {
+    # Colors
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    GRAY='\033[0;90m'
+    YELLOW='\033[0;33m'
+    NC='\033[0m' # No Color
+    BOLD='\033[1m'
+    
+    # Function to convert timestamp to relative time
+    relative_time() {
+        timestamp="$1"
+        # Convert timestamp to epoch seconds
+        if [[ "$OSTYPE" == "darwin"* ]]; then
+            # For macOS, we need to handle the UTC timestamp properly
+            # Remove microseconds and timezone, keep just the datetime
+            ts_clean="${timestamp%%.*}"
+            ts_clean="${ts_clean%%+*}"
+            # Parse as UTC time (the -u flag is important!)
+            ts_epoch=$(TZ=UTC date -j -f "%Y-%m-%dT%H:%M:%S" "$ts_clean" "+%s" 2>/dev/null)
+        else
+            # Linux date command handles ISO 8601 format directly
+            ts_epoch=$(date -d "${timestamp}" "+%s" 2>/dev/null)
+        fi
+        
+        current_epoch=$(date "+%s")
+        diff=$((current_epoch - ts_epoch))
+        
+        if [ $diff -lt 60 ]; then
+            echo "${diff}s ago"
+        elif [ $diff -lt 3600 ]; then
+            minutes=$((diff / 60))
+            echo "${minutes}m ago"
+        else
+            hours=$((diff / 3600))
+            minutes=$(((diff % 3600) / 60))
+            if [ $minutes -gt 0 ]; then
+                echo "${hours}h ${minutes}m ago"
+            else
+                echo "${hours}h ago"
+            fi
+        fi
+    }
+    
+    # Get alarm history data
+    alarm_data=$(aws cloudwatch describe-alarm-history \
+      --history-item-type StateUpdate \
+      --start-date "$(date -u -v-3H '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '3 hours ago' '+%Y-%m-%dT%H:%M:%SZ')" \
+      --end-date "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
+      --max-items 1000 \
+      --query 'reverse(sort_by(AlarmHistoryItems[?starts_with(AlarmName, `TargetTracking`) == `false`], &Timestamp))[].{AlarmName:AlarmName, State:HistorySummary, TriggeredAt:Timestamp}' \
+      --output json)
+    
+    # Print header
+    printf "${BOLD}%-40s %-35s %-15s${NC}\n" "ALARM NAME" "STATE" "TRIGGERED"
+    printf "%-40s %-35s %-15s\n" "$(printf '%.0s-' {1..40})" "$(printf '%.0s-' {1..35})" "$(printf '%.0s-' {1..15})"
+    
+    # Process each alarm
+    echo "$alarm_data" | jq -r '.[] | @json' | while read -r line; do
+        alarm_name=$(echo "$line" | jq -r '.AlarmName')
+        state=$(echo "$line" | jq -r '.State')
+        timestamp=$(echo "$line" | jq -r '.TriggeredAt')
+        
+        # Calculate relative time
+        rel_time=$(relative_time "$timestamp")
+        
+        # Extract the current state from the state transition message
+        # Format is "Alarm updated from X to Y"
+        if [[ "$state" =~ "to ALARM" ]]; then
+            color="$RED"
+            state_display="→ ALARM"
+        elif [[ "$state" =~ "to OK" ]]; then
+            color="$GREEN"
+            state_display="→ OK"
+        elif [[ "$state" =~ "to INSUFFICIENT_DATA" ]]; then
+            color="$GRAY"
+            state_display="→ INSUFFICIENT_DATA"
+        elif [[ "$state" =~ "from ALARM" ]]; then
+            if [[ "$state" =~ "to OK" ]]; then
+                color="$GREEN"
+                state_display="ALARM → OK"
+            else
+                color="$YELLOW"
+                state_display="$state"
+            fi
+        else
+            color="$NC"
+            state_display="$state"
+        fi
+        
+        # Full state description for hover info
+        full_state=$(echo "$state" | sed 's/Alarm updated from //')
+        
+        # Print the row with appropriate colors
+        printf "${color}%-40s %-35s %-15s${NC}\n" \
+            "$(echo "$alarm_name" | cut -c1-40)" \
+            "$full_state" \
+            "$rel_time"
+    done
+}
+
+function y() {
+	local tmp="$(mktemp -t "yazi-cwd.XXXXXX")" cwd
+	yazi "$@" --cwd-file="$tmp"
+	IFS= read -r -d '' cwd < "$tmp"
+	[ -n "$cwd" ] && [ "$cwd" != "$PWD" ] && builtin cd -- "$cwd"
+	rm -f -- "$tmp"
+}
+
+function tmcp() {
+    if jq -e '.mcpServers == null' ~/.claude.json >/dev/null; then
+	cp ~/.claude.json.withmcp ~/.claude.json && echo "Claude Code MCP Servers Enabled"
+    else
+	cp ~/.claude.json.withoutmcp ~/.claude.json && echo "Claude Code MCP Servers Disabled"
+    fi
+}
+
