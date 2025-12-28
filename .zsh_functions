@@ -54,7 +54,7 @@ where () {
     fi
 }
 
-akp() {
+akp1() {
 	akp_ip=''
 	# macOS compatible way to get IP address
 	local_ip=$(ifconfig | grep "inet 192" | head -n1 | awk '{print $2}')
@@ -66,6 +66,19 @@ akp() {
 	# Properly escape the notification text
 	escaped_text=$(printf '%q' "$*")
 	ssh "akp@$akp_ip" "osascript -e 'display notification \"$escaped_text\" with title \"HEADS UP!\"'"
+}
+
+akp() {
+	akp_ip=''
+      	local_ip=$(ifconfig | grep "inet 192" | head -n1 | awk '{print $2}')
+      	if [[ $(echo "$local_ip" | cut -f3 -d.) == 1 ]]; then
+      	    akp_ip='192.168.1.5'
+      	else
+      	    akp_ip='192.168.0.193'
+      	fi
+      	# Simply escape double quotes for AppleScript
+      	escaped_text="${*//\"/\\\"}"
+      	ssh "akp@$akp_ip" "osascript -e 'display notification \"$escaped_text\" with title \"HEADS UP!\"'"
 }
 
 fs() {
@@ -88,8 +101,9 @@ openvlc() {
         echo "Error: VLC is not installed"
         return 1
     fi
-    find . -maxdepth 1 \( -name "*.mp3" -o -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) -print0 | 
-        sort -zn | tail -zn+"${1:-1}" | xargs -0 vlc 1>/dev/null 2>&1 &
+    local offset="${1:-1}"
+    find . -maxdepth 1 \( -name "*.mp3" -o -name "*.mp4" -o -name "*.mkv" -o -name "*.avi" \) -print0 |
+        sort -zV | perl -0 -ne "print if \$. >= $offset" | xargs -0 vlc 1>/dev/null 2>&1 &
     disown
 }
 
@@ -154,101 +168,200 @@ countLines() {
 }
 
 trimFilenames() {
-    # Collect filenames (arguments or all files in the current directory)
+    # Collect filenames based on extension
+    # Usage: trimFilenames [extension]
+    # Example: trimFilenames mkv (processes *.mkv files)
+    # Example: trimFilenames (processes all files)
+
+    local files=()
+
     if [ $# -eq 0 ]; then
+      # No arguments: process all files
       files=(*)
+    elif [ $# -eq 1 ]; then
+      # One argument: treat as extension
+      local ext="$1"
+      # Remove leading dot if present
+      ext="${ext#.}"
+      files=(*.${ext}(N))
     else
+      # Multiple arguments: treat as specific files
       files=("$@")
     fi
-    
+
     # Exit if no files are found
     if [ ${#files[@]} -eq 0 ]; then
       echo "No files to process."
-      exit 1
+      return 1
     fi
-    
-    # Initialize arrays
-    base_names=()
-    extensions=()
-    
+
+    # Initialize arrays (zsh arrays are 1-indexed)
+    local base_names=()
+    local extensions=()
+
     # Extract basenames and extensions
     for f in "${files[@]}"; do
       base_names+=("${f%.*}")
       extensions+=(".${f##*.}")
     done
-    
+
     # Find common prefix
-    prefix="${base_names[0]}"
+    local prefix="${base_names[1]}"
     for name in "${base_names[@]}"; do
       while [[ "$name" != "$prefix"* ]]; do
         prefix="${prefix%?}"
         [[ -z "$prefix" ]] && break
       done
     done
-    
+
     # Find common suffix
-    suffix="${base_names[0]}"
+    local suffix="${base_names[1]}"
     for name in "${base_names[@]}"; do
       while [[ "$name" != *"$suffix" ]]; do
         suffix="${suffix#?}"
         [[ -z "$suffix" ]] && break
       done
     done
-    
-    # Rename files
-    for i in "${!files[@]}"; do
-      original="${files[$i]}"
-      base="${base_names[$i]}"
-      ext="${extensions[$i]}"
-    
+
+    # Rename files (zsh array iteration)
+    local idx=1
+    for original in "${files[@]}"; do
+      local base="${base_names[$idx]}"
+      local ext="${extensions[$idx]}"
+
       # Remove common prefix and suffix
-      new_base="${base#"$prefix"}"
+      local new_base="${base#"$prefix"}"
       new_base="${new_base%"$suffix"}"
-      new_name="${new_base}${ext}"
-    
+      local new_name="${new_base}${ext}"
+
       # Rename the file if the new name is different
       if [[ "$original" != "$new_name" ]] && [[ -n "$new_base" ]]; then
         mv -- "$original" "$new_name"
         echo "Renamed '$original' to '$new_name'"
       fi
+
+      idx=$((idx + 1))
     done
 }
 
 gd () {
-  # ───────────── defaults ─────────────
-  if [[ $# -eq 0 ]]; then                 # gd        → last commit vs its parent
-    git diff HEAD~1 HEAD
+  # Usage:
+  #   gd              - last commit vs its parent (HEAD~1..HEAD)
+  #   gd 3            - 3 commits ago vs 2 commits ago (HEAD~3..HEAD~2)
+  #   gd 5 0          - 5 commits ago to now (HEAD~5..HEAD)
+  #   gd abc123       - that commit vs its parent
+  #   gd main feature - diff between two branches/refs
+  #
+  # Flags:
+  #   -f, --files     - show only changed filenames in tree view
+  #
+  # Examples:
+  #   gd -f           - files changed in last commit
+  #   gd -f 10 0      - all files changed in last 10 commits
+  #   gd -f main HEAD - files different from main
+
+  local files_only=0
+  if [[ $1 == "-f" || $1 == "--files" ]]; then
+    files_only=1
+    shift
+  fi
+
+  local py=""
+  if command -v python3 >/dev/null 2>&1; then
+    py="python3"
+  elif command -v python >/dev/null 2>&1; then
+    py="python"
+  fi
+
+  _gd_print_tree() {
+    if [[ -z "$py" ]]; then
+      sort -u
+      return
+    fi
+
+    "$py" -c '
+import sys
+
+paths = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+if not paths:
+    raise SystemExit(0)
+
+tree = {}
+for path in sorted(set(paths)):
+    parts = path.split("/")
+    cur = tree
+    for i, part in enumerate(parts):
+        last = (i == len(parts) - 1)
+        if last:
+            cur.setdefault(part, None)
+        else:
+            nxt = cur.get(part)
+            if not isinstance(nxt, dict):
+                nxt = {}
+                cur[part] = nxt
+            cur = nxt
+
+def sorted_items(node):
+    def key(item):
+        name, child = item
+        is_dir = isinstance(child, dict)
+        return (0 if is_dir else 1, name.lower())
+    return sorted(node.items(), key=key)
+
+def walk(node, prefix=""):
+    items = sorted_items(node)
+    for idx, (name, child) in enumerate(items):
+        last = (idx == len(items) - 1)
+        conn = "└── " if last else "├── "
+        if isinstance(child, dict):
+            print(prefix + conn + name + "/")
+            walk(child, prefix + ("    " if last else "│   "))
+        else:
+            print(prefix + conn + name)
+
+walk(tree)
+'
+  }
+
+  _gd_run() {
+    if (( files_only )); then
+      local out rc
+      out="$(git diff --name-only "$@")"
+      rc=$?
+      (( rc != 0 )) && return $rc
+      [[ -n "$out" ]] && printf '%s\n' "$out" | _gd_print_tree
+      return 0
+    else
+      git diff "$@"
+    fi
+  }
+
+  if [[ $# -eq 0 ]]; then
+    _gd_run HEAD~1 HEAD
     return
   fi
 
-  local _num='^[0-9]+$'                   # helper: numeric test
-
-  # ───────── OFFSET(S) MODE ────────────
-  #  ➜ gd N         → HEAD~N .. HEAD~(N-1)
-  #  ➜ gd A B       → HEAD~A .. HEAD~B
+  local _num='^[0-9]+$'
   if [[ $1 =~ $_num ]]; then
-    if [[ $# -eq 1 ]]; then               # single offset
+    if [[ $# -eq 1 ]]; then
       local a=$1
       (( a == 0 )) && { echo "Offset must be > 0"; return 1; }
       local b=$(( a - 1 ))
-      git diff "HEAD~${a}" "HEAD~${b}" "${@:2}"
-    else                                   # two offsets
+      _gd_run "HEAD~${a}" "HEAD~${b}" "${@:2}"
+    else
       local a=$1 b=$2
       shift 2
-      git diff "HEAD~${a}" "HEAD~${b}" "$@"
+      _gd_run "HEAD~${a}" "HEAD~${b}" "$@"
     fi
     return
   fi
 
-  # ──────── REF / SHA MODE ─────────────
-  #  ➜ gd <sha>     → <sha>^ .. <sha>
-  #  ➜ gd A B       → A .. B
   local ref1=$1 ref2=$2
   if [[ -z $ref2 ]]; then
-    git diff "${ref1}^" "$ref1" "${@:2}"
+    _gd_run "${ref1}^" "$ref1" "${@:2}"
   else
     shift 2
-    git diff "$ref1" "$ref2" "$@"
+    _gd_run "$ref1" "$ref2" "$@"
   fi
 }
 
@@ -343,7 +456,7 @@ gwa () {
 	# Check for --force-copy flag
 	local force_copy=false
 	local branch=""
-	
+
 	if [[ $# -eq 0 ]]
 	then
 		echo "Error: Branch name required"
@@ -372,8 +485,8 @@ gwa () {
 		echo "Usage: gwa <branch_name> [--force-copy]"
 		return 1
 	fi
-	
-	local safe_branch="${branch//\//_}" 
+
+	local safe_branch="${branch//\//_}"
 	if [[ ! "$branch" =~ ^[a-zA-Z0-9/_.-]+$ ]]
 	then
 		echo "Error: Invalid branch name. Use only alphanumeric characters, /, _, ., and -"
@@ -384,28 +497,28 @@ gwa () {
 		echo "Error: Not in a git repository"
 		return 1
 	fi
-	local repo_root=$(git rev-parse --show-toplevel) 
-	local current_dir=$(pwd) 
-	local relative_path="${current_dir#$repo_root}" 
-	local current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null) 
-	local current_commit=$(git rev-parse HEAD 2>/dev/null) 
+	local repo_root=$(git rev-parse --show-toplevel)
+	local current_dir=$(pwd)
+	local relative_path="${current_dir#$repo_root}"
+	local current_branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null)
+	local current_commit=$(git rev-parse HEAD 2>/dev/null)
 	if [[ -z "$current_branch" ]] || [[ -z "$current_commit" ]]
 	then
 		echo "Error: Could not determine current branch or commit"
 		return 1
 	fi
-	local worktree_base="" 
-	if git worktree list | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q " (bare)$"
+	local worktree_base=""
+	if git worktree list | grep -q " (bare)$"
 	then
-		worktree_base="$repo_root" 
+		worktree_base="$repo_root"
 	else
-		worktree_base="$(dirname "$repo_root")" 
+		worktree_base="$(dirname "$repo_root")"
 	fi
-	local new_worktree_path="$worktree_base/$safe_branch" 
-	if git worktree list | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q "$new_worktree_path"
+	local new_worktree_path="$worktree_base/$safe_branch"
+	if git worktree list | grep -q "$new_worktree_path"
 	then
 		echo "→ Worktree already exists for branch '$branch'"
-		local target_dir="$new_worktree_path$relative_path" 
+		local target_dir="$new_worktree_path$relative_path"
 		if [[ -d "$target_dir" ]]
 		then
 			builtin cd "$target_dir"
@@ -419,51 +532,9 @@ gwa () {
 		)
 		return 0
 	fi
-	local has_staged=false 
-	local has_unstaged=false 
-	local has_untracked=false 
-	if ! git diff --cached --quiet
-	then
-		has_staged=true 
-	fi
-	if ! git diff --quiet
-	then
-		has_unstaged=true 
-	fi
-	if [[ -n "$(git ls-files --others --exclude-standard)" ]]
-	then
-		has_untracked=true 
-	fi
-	local temp_dir="" 
-	if [[ "$has_staged" == true ]] || [[ "$has_unstaged" == true ]] || [[ "$has_untracked" == true ]]
-	then
-		temp_dir=$(mktemp -d) 
-		trap "rm -rf '$temp_dir'" EXIT ERR
-		echo "→ Saving current state..."
-		if [[ "$has_staged" == true ]]
-		then
-			git diff --cached --binary > "$temp_dir/staged.patch"
-			echo "  • Staged changes saved"
-		fi
-		if [[ "$has_unstaged" == true ]]
-		then
-			git diff --binary > "$temp_dir/unstaged.patch"
-			echo "  • Unstaged changes saved"
-		fi
-		if [[ "$has_untracked" == true ]]
-		then
-			git ls-files --others --exclude-standard -z | tar --null -cf "$temp_dir/untracked.tar" --files-from=- 2> /dev/null || {
-				echo "  ⚠ Some untracked files could not be saved"
-			}
-			[[ -f "$temp_dir/untracked.tar" ]] && echo "  • Untracked files saved"
-		fi
-		if [[ -f .gitmodules ]]
-		then
-			git submodule status > "$temp_dir/submodules.state"
-			echo "  • Submodule states saved"
-		fi
-	fi
-	if ! git remote | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q origin
+
+	# Fetch from origin if available
+	if ! git remote | grep -q origin
 	then
 		echo "→ No origin remote found, skipping fetch"
 	else
@@ -475,79 +546,150 @@ gwa () {
 			echo "skipped (offline or error)"
 		fi
 	fi
-	
-	# Determine the base commit for the new worktree
-	local branch_ref=""
+
+	# Determine if we should copy the local state
+	local should_copy_state=false
 	local base_commit=""
-	local use_remote=false
-	
-	if git rev-parse --verify "$branch" &> /dev/null
+	local branch_source=""
+
+	if git rev-parse --verify "origin/$branch" &> /dev/null
 	then
-		branch_ref="$branch" 
 		if [[ "$force_copy" == true ]]
 		then
+			# Force copy from current state even though remote exists
+			should_copy_state=true
 			base_commit="$current_commit"
-			echo "→ Found existing local branch: $branch (force-copying from current branch)"
+			branch_source="current state (force-copy)"
+			echo "→ Found branch on origin: $branch (force-copying from current state)"
 		else
-			base_commit="$branch"
-			echo "→ Found existing local branch: $branch"
-		fi
-	elif git rev-parse --verify "origin/$branch" &> /dev/null
-	then
-		branch_ref="origin/$branch"
-		if [[ "$force_copy" == true ]]
-		then
-			base_commit="$current_commit"
-			echo "→ Found branch on origin: $branch (force-copying from current branch)"
-		else
+			# Use remote branch without local changes
+			should_copy_state=false
 			base_commit="origin/$branch"
-			use_remote=true
+			branch_source="origin/$branch"
 			echo "→ Found branch on origin: $branch (will checkout remote branch)"
 		fi
-	else
-		base_commit="$current_commit"
-		echo "→ Will create new branch: $branch (based on current branch)"
-	fi
-	
-	echo -n "→ Creating worktree... "
-	if [[ -n "$branch_ref" ]]
+	elif git rev-parse --verify "$branch" &> /dev/null
 	then
-		if [[ "$use_remote" == true ]]
+		if [[ "$force_copy" == true ]]
 		then
-			# Checkout from remote branch
-			git worktree add "$new_worktree_path" -b "$branch" "$base_commit" 2> /dev/null || {
-				# If branch already exists locally, just checkout the remote
-				git worktree add "$new_worktree_path" "$branch" 2> /dev/null || {
-					echo "failed"
-					echo "Error: Could not create worktree"
-					return 1
-				}
-			}
+			# Force copy from current state
+			should_copy_state=true
+			base_commit="$current_commit"
+			branch_source="current state (force-copy)"
+			echo "→ Found existing local branch: $branch (force-copying from current state)"
 		else
-			# Use the specified base commit
-			git worktree add "$new_worktree_path" -b "$branch" "$base_commit" --force 2> /dev/null || {
-				local temp_branch="tmp-$-$RANDOM" 
-				git worktree add "$new_worktree_path" -b "$temp_branch" "$base_commit" &> /dev/null || {
-					echo "failed"
-					echo "Error: Could not create worktree"
-					return 1
-				}
-				builtin cd "$new_worktree_path"
+			# Use existing local branch
+			should_copy_state=false
+			base_commit="$branch"
+			branch_source="$branch"
+			echo "→ Found existing local branch: $branch"
+		fi
+	else
+		# New branch - always copy current state
+		should_copy_state=true
+		base_commit="$current_commit"
+		branch_source="current state"
+		echo "→ Will create new branch: $branch (based on current state)"
+	fi
+
+	# Create the worktree
+	echo -n "→ Creating worktree... "
+	if git worktree add "$new_worktree_path" -b "$branch" "$base_commit" --force &> /dev/null
+	then
+		echo "done"
+	else
+		# Try alternative approach if branch already exists
+		local temp_branch="tmp-$$-$RANDOM"
+		if git worktree add "$new_worktree_path" -b "$temp_branch" "$base_commit" &> /dev/null
+		then
+			(
+				cd "$new_worktree_path"
 				git branch -f "$branch" "$base_commit" &> /dev/null
 				git checkout "$branch" &> /dev/null
 				git branch -D "$temp_branch" &> /dev/null
-			}
-		fi
-	else
-		git worktree add "$new_worktree_path" -b "$branch" "$base_commit" &> /dev/null || {
+			)
+			echo "done"
+		else
 			echo "failed"
 			echo "Error: Could not create worktree"
 			return 1
-		}
+		fi
 	fi
-	echo "done"
-	
-	local target_dir="$new_worktree_path$relative_path" 
+
+	# Copy the working state if needed (WITHOUT MODIFYING SOURCE)
+	if [[ "$should_copy_state" == true ]]
+	then
+		echo "→ Replicating working state..."
+
+		# Detect what needs to be copied
+		local has_changes=false
+		if ! git diff --quiet || ! git diff --cached --quiet || [[ -n "$(git ls-files --others --exclude-standard)" ]]
+		then
+			has_changes=true
+		fi
+
+		if [[ "$has_changes" == true ]]
+		then
+			local copy_success=false
+
+			# Try APFS COW clone first (macOS only, ultra-fast)
+			if [[ "$(uname -s)" == "Darwin" ]] && [[ -z "${GWA_DISABLE_COW:-}" ]]
+			then
+				(
+					setopt local_options glob_dots
+					for item in "$repo_root"/*
+					do
+						[[ "$(basename "$item")" == ".git" ]] && continue
+						cp -ac "$item" "$new_worktree_path/" 2>/dev/null || exit 1
+					done
+				) && {
+					echo "  ✓ Files replicated (APFS COW)"
+					copy_success=true
+				}
+			fi
+
+			# Fallback to rsync if COW unavailable or failed
+			if [[ "$copy_success" == false ]]
+			then
+				if command -v rsync &> /dev/null
+				then
+					rsync -a --exclude='.git' --exclude='.git/**' "$repo_root/" "$new_worktree_path/" 2>/dev/null && \
+						echo "  ✓ Files replicated (rsync)"
+				else
+					# Last resort: regular cp
+					cp -R "$repo_root/." "$new_worktree_path/" 2>/dev/null && \
+						echo "  ✓ Files replicated"
+				fi
+			fi
+
+			# Now recreate the exact staging area in the new worktree
+			# First, get list of staged files from source
+			local staged_files=$(cd "$repo_root" && git diff --name-only --cached)
+			if [[ -n "$staged_files" ]]
+			then
+				(
+					cd "$new_worktree_path"
+					# Clear any existing staging
+					git reset --quiet HEAD &> /dev/null || true
+					# Re-stage the same files
+					echo "$staged_files" | while IFS= read -r file
+					do
+						[[ -z "$file" ]] && continue
+						if [[ -f "$file" ]]
+						then
+							git add "$file" 2>/dev/null
+						fi
+					done
+				)
+				echo "  ✓ Staging area replicated"
+			fi
+		else
+			echo "  ℹ No local changes to replicate"
+		fi
+	fi
+
+	# Navigate to the target directory
+	local target_dir="$new_worktree_path$relative_path"
 	if [[ ! -d "$target_dir" ]]
 	then
 		mkdir -p "$target_dir" 2> /dev/null || true
@@ -558,89 +700,37 @@ gwa () {
 	else
 		builtin cd "$new_worktree_path"
 	fi
-	
-	# Only apply saved changes if we're not using the remote branch directly
-	# or if force_copy is true
-	if [[ -n "$temp_dir" ]] && ([[ "$use_remote" != true ]] || [[ "$force_copy" == true ]])
-	then
-		echo "→ Applying saved changes..."
-		pushd "$new_worktree_path" > /dev/null
-		if [[ -f "$temp_dir/staged.patch" ]] && [[ -s "$temp_dir/staged.patch" ]]
-		then
-			if git apply --cached --whitespace=nowarn "$temp_dir/staged.patch" 2> /dev/null
-			then
-				echo "  ✓ Staged changes applied"
-			else
-				if git apply --whitespace=nowarn "$temp_dir/staged.patch" 2> /dev/null
-				then
-					echo "  ⚠ Staged changes applied as unstaged"
-				else
-					echo "  ✗ Could not apply staged changes"
-				fi
-			fi
-		fi
-		if [[ -f "$temp_dir/unstaged.patch" ]] && [[ -s "$temp_dir/unstaged.patch" ]]
-		then
-			if git apply --whitespace=nowarn "$temp_dir/unstaged.patch" 2> /dev/null
-			then
-				echo "  ✓ Unstaged changes applied"
-			else
-				echo "  ✗ Could not apply unstaged changes"
-				cp "$temp_dir/unstaged.patch" "$new_worktree_path/.git/failed-unstaged.patch"
-				echo "    (saved to .git/failed-unstaged.patch)"
-			fi
-		fi
-		if [[ -f "$temp_dir/untracked.tar" ]] && [[ -s "$temp_dir/untracked.tar" ]]
-		then
-			if tar -xf "$temp_dir/untracked.tar" 2> /dev/null
-			then
-				echo "  ✓ Untracked files copied"
-			else
-				echo "  ✗ Could not copy some untracked files"
-			fi
-		fi
-		if [[ -f "$temp_dir/submodules.state" ]]
-		then
-			echo "  ℹ Submodules: run 'git submodule update --init' if needed"
-		fi
-		popd > /dev/null
-		if [[ "$PWD" != "$target_dir" ]] && [[ -d "$target_dir" ]]
-		then
-			builtin cd "$target_dir"
-		fi
-	fi
-	
+
+	# Display summary
 	echo ""
 	echo "✅ Worktree created successfully!"
 	echo "   Branch: $branch"
-	if [[ "$use_remote" == true ]] && [[ "$force_copy" != true ]]
-	then
-		echo "   Based on: origin/$branch @ $(git rev-parse --short $base_commit)"
-	else
-		echo "   Based on: $current_branch @ $(git rev-parse --short $current_commit)"
-	fi
+	echo "   Source: $branch_source"
 	echo "   Location: $new_worktree_path"
 	if [[ "$relative_path" != "" ]]
 	then
 		echo "   Current: $(pwd)"
 	fi
-	
-	local status_output=$(git status --short) 
+
+	# Show working tree status if there are changes
+	local status_output=$(git status --short)
 	if [[ -n "$status_output" ]]
 	then
 		echo ""
 		echo "Working tree status:"
 		echo "$status_output" | head -5
-		local line_count=$(echo "$status_output" | wc -l) 
+		local line_count=$(echo "$status_output" | wc -l)
 		if [[ $line_count -gt 5 ]]
 		then
 			echo "... and $((line_count - 5)) more files"
 		fi
 	fi
-	
-	if git ls-remote --heads origin "$branch" 2> /dev/null | grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox,.venv,venv} -q "$branch"
+
+	# Set up tracking if remote branch exists
+	if git ls-remote --heads origin "$branch" 2> /dev/null | grep -q "$branch"
 	then
-		git branch --set-upstream-to="origin/$branch" "$branch" 2> /dev/null && echo "   Tracking: origin/$branch" || true
+		git branch --set-upstream-to="origin/$branch" "$branch" 2> /dev/null && \
+			echo "   Tracking: origin/$branch" || true
 	fi
 }
 
@@ -710,7 +800,7 @@ jl() {
     builtin cd "$JOURNAL_DIR"
     {
         git add . && git commit -m "$action: $FILENAME" && git push
-    } &> /dev/null &|
+    } &> /dev/null &
     builtin cd - &> /dev/null
 }
 
@@ -779,9 +869,9 @@ jlg () {
         # Only proceed if we got a valid date
         if [ ! -z "$FILE_DATE" ] && [ "$FILE_DATE" -ge "$START_DATE" ] && [ "$FILE_DATE" -le "$END_DATE" ]
         then
-            if grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox} -iq "$SEARCH_TERM" "$file"
+            if grep -iq "$SEARCH_TERM" "$file"
             then
-                grep --color=auto --exclude-dir={.bzr,CVS,.git,.hg,.svn,.idea,.tox} -i "$SEARCH_TERM" "$file" | sed "s|^|$filename : |"
+                grep --color=auto -i "$SEARCH_TERM" "$file" | sed "s|^|$filename : |"
             fi
         fi
     done
@@ -1088,5 +1178,174 @@ function tmcp() {
     else
 	cp ~/.claude.json.withoutmcp ~/.claude.json && echo "Claude Code MCP Servers Disabled"
     fi
+}
+
+fsdoc() {
+    [[ -z "$1" ]] && { echo "Usage: fsdoc <path>  (e.g., users/abc123 or users/abc123/orders)"; return 1; }
+    local path=$(echo "$1" | sed 's#/\+#/#g; s#^/##; s#/$##; s#^[[:space:]]*##; s#[[:space:]]*$##')
+    [[ -z "$path" ]] && { echo "Error: Empty path provided"; return 1; }
+    local parts=(${(s:/:)path})
+    local mode="doc"
+    if (( ${#parts} % 2 == 1 )); then
+        read "reply?Collection path detected. Fetch all documents? [Y/n] "
+        [[ "$reply" =~ ^[Nn]$ ]] && return 0
+        mode="collection"
+    fi
+    local output
+    output=$(GOOGLE_APPLICATION_CREDENTIALS="/Users/akshat/Documents/MyCodes/Stimuler/backend/main/firebase_credential.json" \
+    /Users/akshat/Library/Caches/pypoetry/virtualenvs/backend-2C_Yrkd1-py3.11/bin/python - "$path" "$mode" <<'PYEOF'
+import sys, json
+try:
+    from google.cloud import firestore
+except ImportError:
+    print("Error: google-cloud-firestore not installed", file=sys.stderr); sys.exit(1)
+path, mode = sys.argv[1], sys.argv[2]
+parts = path.split('/')
+try:
+    db = firestore.Client()
+    ref = db
+    if mode == "collection":
+        for i in range(0, len(parts) - 1, 2):
+            ref = ref.collection(parts[i]).document(parts[i+1])
+        docs = ref.collection(parts[-1]).stream()
+        result = [{**doc.to_dict(), "_id": doc.id} for doc in docs]
+        if not result:
+            print(f"Error: No documents in collection '{path}'", file=sys.stderr); sys.exit(1)
+        print(json.dumps(result, default=str, ensure_ascii=False))
+    else:
+        for i in range(0, len(parts), 2):
+            ref = ref.collection(parts[i]).document(parts[i+1])
+        doc = ref.get()
+        if not doc.exists:
+            print(f"Error: Document not found at '{path}'", file=sys.stderr); sys.exit(1)
+        print(json.dumps(doc.to_dict(), default=str, ensure_ascii=False))
+except Exception as e:
+    msg = str(e)
+    if "credentials" in msg.lower() or "invalid_grant" in msg:
+        print("Error: Invalid or expired credentials", file=sys.stderr)
+    else:
+        print(f"Error: {msg}", file=sys.stderr)
+    sys.exit(1)
+PYEOF
+) || return 1
+    local formatted=$(echo "$output" | /opt/homebrew/bin/jq .)
+    echo "$formatted" | /usr/bin/pbcopy
+    echo "$formatted" | /opt/homebrew/bin/jq -C .
+}
+
+function aws_ec2_alarm_summary () {
+  setopt local_options no_monitor  # suppress job control messages
+
+  # id -> friendly name
+  typeset -A NAME
+  NAME=(
+    i-068bee5168a0c2969 "STREAMING-ASR-PROD-1"
+    i-0adf7cec056a0110b "STREAMING-ASR-PROD-2"
+    i-09c05060371b91e73 "STREAMING-ASR-PROD-3"
+    i-066b5a6fefc386ac2 "riva-tts-1-PROD"
+    i-0d42d411c0929c06d "riva-tts-2-PROD"
+  )
+
+  # per-region instance lists
+  local -a WEST_IDS=(i-068bee5168a0c2969 i-0adf7cec056a0110b i-09c05060371b91e73)   # us-west-2
+  local -a EAST_IDS=(i-066b5a6fefc386ac2 i-0d42d411c0929c06d)                         # us-east-1
+
+  # tiny relative-time helper
+  _rel () {
+    local ts="$1" ts_clean ts_epoch now diff m h
+    if [[ "$OSTYPE" == "darwin"* ]]; then
+      ts_clean="${ts%%.*}"; ts_clean="${ts_clean%%+*}"
+      ts_epoch=$(TZ=UTC date -j -f "%Y-%m-%dT%H:%M:%S" "$ts_clean" "+%s" 2>/dev/null)
+    else
+      ts_epoch=$(date -d "$ts" "+%s" 2>/dev/null)
+    fi
+    now=$(date +%s); diff=$((now - ts_epoch))
+    (( diff < 60 )) && { printf "%ss ago" "$diff"; return; }
+    (( diff < 3600 )) && { printf "%sm ago" "$((diff/60))"; return; }
+    h=$((diff/3600)); m=$(((diff%3600)/60))
+    (( m > 0 )) && printf "%sh %sm ago" "$h" "$m" || printf "%sh ago" "$h"
+  }
+
+  # build a JSON array string from a zsh array, without cute flags
+  _json_array () {
+    local -a arr=("$@")
+    local json='['
+    local first=1
+    local x
+    for x in "${arr[@]}"; do
+      if (( first )); then
+        json="${json}\"$x\""
+        first=0
+      else
+        json="${json},\"$x\""
+      fi
+    done
+    json="${json}]"
+    printf "%s" "$json"
+  }
+
+  local tmp1 tmp2
+  tmp1=$(mktemp) || return 1
+  tmp2=$(mktemp) || { rm -f "$tmp1"; return 1; }
+
+  # us-west-2 in background
+  (
+    ids_json=$(_json_array "${WEST_IDS[@]}")
+    aws cloudwatch describe-alarms \
+      --region us-west-2 \
+      --state-value ALARM \
+      --query 'MetricAlarms[].{Name:AlarmName,Updated:StateUpdatedTimestamp,Dimensions:Dimensions,State:StateValue}' \
+      --output json 2>/dev/null \
+    | jq -r --arg region "us-west-2" --argjson ids "$ids_json" '
+        .[]?
+        | {name:.Name, updated:.Updated, state:.State,
+           id: ([.Dimensions[]? | select(.Name=="InstanceId") | .Value][0])}
+        | select(.id as $i | $ids | index($i))
+        | [$region, .id, .name, .updated, .state] | @tsv
+      ' > "$tmp1"
+  ) &
+
+  # us-east-1 in background
+  (
+    ids_json=$(_json_array "${EAST_IDS[@]}")
+    aws cloudwatch describe-alarms \
+      --region us-east-1 \
+      --state-value ALARM \
+      --query 'MetricAlarms[].{Name:AlarmName,Updated:StateUpdatedTimestamp,Dimensions:Dimensions,State:StateValue}' \
+      --output json 2>/dev/null \
+    | jq -r --arg region "us-east-1" --argjson ids "$ids_json" '
+        .[]?
+        | {name:.Name, updated:.Updated, state:.State,
+           id: ([.Dimensions[]? | select(.Name=="InstanceId") | .Value][0])}
+        | select(.id as $i | $ids | index($i))
+        | [$region, .id, .name, .updated, .state] | @tsv
+      ' > "$tmp2"
+  ) &
+
+  wait
+
+  local out
+  out="$(cat "$tmp1" "$tmp2")"
+  rm -f "$tmp1" "$tmp2"
+
+  [[ -z "$out" ]] && { echo "No alarms."; return 0; }
+
+  # phone-friendly, one alarm per block
+  # • <FriendlyName>
+  #   🚨 <AlarmName>
+  #   <relative time>
+  local region id alarm updated state icon
+  while IFS=$'\t' read -r region id alarm updated state; do
+    case "$state" in
+      ALARM) icon="🚨" ;;
+      OK) icon="✅" ;;
+      INSUFFICIENT_DATA) icon="⚠️" ;;
+      *) icon="•" ;;
+    esac
+    printf "• %s\n  %s %s\n  %s\n\n" \
+      "${NAME[$id]:-$id}" \
+      "$icon" "$alarm" \
+      "$(_rel "$updated")"
+  done <<< "$out"
 }
 

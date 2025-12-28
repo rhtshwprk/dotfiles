@@ -233,3 +233,5 @@ export PATH="$PATH:$HOME/.bunv/bin"
 export PATH="$PATH:$HOME/bin"
 
 export PATH="/Applications/Postgres.app/Contents/Versions/latest/bin:$PATH"
+export PGUSER=postgres
+export PGDATABASE=postgres

@@ -5,6 +5,7 @@ alias doc="c $HOME/Documents"
 alias fl="c $HOME/Documents/MyCodes/Stimuler/flutter-app"
 alias dow="c $HOME/Downloads"
 alias bk="c $HOME/Documents/MyCodes/Stimuler/backend-api"
+alias bko="c $HOME/Documents/MyCodes/Stimuler/backend"
 alias mc="c $HOME/Documents/MyCodes"
 alias ..='c ..'
 
@@ -42,4 +43,8 @@ alias vpc_search="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/pyth
 alias cld='claude --dangerously-skip-permissions'
 
 alias gl='git log'
+
+alias lf='cd $HOME/Documents/MyCodes/Stimuler/local_files'
+
+alias pms='cd $HOME/Documents/MyCodes/Stimuler/paywall-system'
 
