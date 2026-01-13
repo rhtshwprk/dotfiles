@@ -246,7 +246,9 @@ trimFilenames() {
 
 gd () {
   # Usage:
-  #   gd              - last commit vs its parent (HEAD~1..HEAD)
+  #   gd              - local unstaged changes (git diff)
+  #   gd --staged     - local staged changes (git diff --staged)
+  #   gd 1            - last commit vs its parent (HEAD~1..HEAD)
   #   gd 3            - 3 commits ago vs 2 commits ago (HEAD~3..HEAD~2)
   #   gd 5 0          - 5 commits ago to now (HEAD~5..HEAD)
   #   gd abc123       - that commit vs its parent
@@ -254,16 +256,27 @@ gd () {
   #
   # Flags:
   #   -f, --files     - show only changed filenames in tree view
+  #   --staged        - show staged changes instead of unstaged
   #
   # Examples:
-  #   gd -f           - files changed in last commit
+  #   gd -f           - unstaged files in tree view
+  #   gd -f --staged  - staged files in tree view
   #   gd -f 10 0      - all files changed in last 10 commits
   #   gd -f main HEAD - files different from main
 
   local files_only=0
-  if [[ $1 == "-f" || $1 == "--files" ]]; then
-    files_only=1
-    shift
+  local staged_only=0
+  while [[ $1 == -* ]]; do
+    case $1 in
+      -f|--files) files_only=1; shift ;;
+      --staged) staged_only=1; shift ;;
+      *) break ;;
+    esac
+  done
+
+  if (( staged_only )) && [[ $# -gt 0 ]]; then
+    echo "--staged can only be used without commit arguments"
+    return 1
   fi
 
   local py=""
@@ -324,20 +337,23 @@ walk(tree)
   }
 
   _gd_run() {
+    local staged_flag=()
+    (( staged_only )) && staged_flag=(--staged)
+
     if (( files_only )); then
       local out rc
-      out="$(git diff --name-only "$@")"
+      out="$(git diff "${staged_flag[@]}" --name-only "$@")"
       rc=$?
       (( rc != 0 )) && return $rc
       [[ -n "$out" ]] && printf '%s\n' "$out" | _gd_print_tree
       return 0
     else
-      git diff "$@"
+      git diff "${staged_flag[@]}" "$@"
     fi
   }
 
   if [[ $# -eq 0 ]]; then
-    _gd_run HEAD~1 HEAD
+    _gd_run
     return
   fi
 
@@ -1349,3 +1365,459 @@ function aws_ec2_alarm_summary () {
   done <<< "$out"
 }
 
+claude() {
+
+  _claude_tty_hard_restore() {
+    [[ -o interactive ]] && [[ -w /dev/tty ]] || return 0
+    # Pop a lot of entries from kitty keyboard-mode stack; if it empties, flags reset.
+    printf '\e[<999u' > /dev/tty 2>/dev/null || true
+    # Optional: disable bracketed paste too
+    printf '\e[?2004l' > /dev/tty 2>/dev/null || true
+  }
+
+  _claude_tty_hard_restore
+  command claude "$@"
+  local rc=$?
+  _claude_tty_hard_restore
+  return $rc
+}
+
+gh-activity() {
+    # Fetch exhaustive GitHub activity for memo generation
+    # Usage: gh-activity <repo>[,repo2,...] [--users user1,user2] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--output file] [--include-bots]
+
+    local repos=""
+    local users=""
+    local since_date=""
+    local until_date=""
+    local output_file=""
+    local include_bots=false
+
+    # Known bot accounts to exclude by default (using simpler pattern for jq compatibility)
+    local bot_patterns='bot]$|dependabot|renovate|greenkeeper|semantic-release|snyk-bot|codecov|netlify|vercel'
+
+    # Parse arguments
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            --users) users="$2"; shift 2 ;;
+            --since) since_date="$2"; shift 2 ;;
+            --until) until_date="$2"; shift 2 ;;
+            --output) output_file="$2"; shift 2 ;;
+            --include-bots) include_bots=true; shift ;;
+            --help|-h)
+                cat << 'EOF'
+gh-activity: Fetch exhaustive GitHub activity for memo generation
+
+Usage: gh-activity <repo>[,repo2,...] [options]
+
+Arguments:
+  repo                Comma-separated list of repositories in owner/name format
+                      Supports multiple repos: repo1,repo2,repo3
+
+Options:
+  --users LIST        Comma-separated GitHub usernames to filter by (default: all)
+  --since DATE        Start date YYYY-MM-DD (default: 7 days ago)
+  --until DATE        End date YYYY-MM-DD (default: today)
+  --output FILE       Write output to file instead of stdout
+  --include-bots      Include bot accounts (excluded by default: dependabot,
+                      renovate, github-actions, etc.)
+
+Output Sections:
+  - Merged Pull Requests      PRs merged in the date range with commits
+  - Open Pull Requests        Open PRs updated in the date range
+  - Commits on Default Branch Direct commits to main/master
+  - Feature Branch Commits    Commits on branches not yet in any PR
+  - Issues (Detected)         Issues opened/closed (for awareness, not completion)
+
+Examples:
+  # Single repo, last 7 days
+  gh-activity stimuler/flutter-app
+
+  # Multiple repos
+  gh-activity stimuler/flutter-app,stimuler/backend-old --since 2026-01-06
+
+  # Filter by users
+  gh-activity stimuler/flutter-app --users akshatbaranwal,ikram-droid
+
+  # Include bot PRs (usually filtered out)
+  gh-activity stimuler/backend-api --include-bots
+
+  # Save to file
+  gh-activity stimuler/flutter-app --output ~/report.md
+EOF
+                return 0
+                ;;
+            -*) echo "Error: Unknown option '$1'" >&2; return 1 ;;
+            *) repos="$1"; shift ;;
+        esac
+    done
+
+    [[ -z "$repos" ]] && { echo "Error: Repository required" >&2; return 1; }
+    command -v gh &>/dev/null || { echo "Error: gh CLI not installed" >&2; return 1; }
+
+    # Defaults
+    [[ -z "$since_date" ]] && since_date=$(date -v-7d +%Y-%m-%d 2>/dev/null || date -d "7 days ago" +%Y-%m-%d)
+    [[ -z "$until_date" ]] && until_date=$(date +%Y-%m-%d)
+    local since_iso="${since_date}T00:00:00Z"
+    local until_iso="${until_date}T23:59:59Z"
+
+    # Parse repos into array
+    local -a repos_arr
+    IFS=',' read -rA repos_arr <<< "$repos"
+
+    # Store filters
+    local user_filter="$users"
+
+    # Function to check if a user is a bot
+    _is_bot() {
+        local login="$1"
+        [[ "$include_bots" == "true" ]] && return 1
+        echo "$login" | grep -qE "$bot_patterns"
+    }
+
+    # Function to process a single repo
+    _gh_activity_single_repo() {
+        local repo="$1"
+        local pr_commit_shas=""
+
+        echo "## Repository: \`$repo\`"
+        echo ""
+
+        # ============ MERGED PRs ============
+        echo "### Merged Pull Requests"
+        echo ""
+        echo "[INFO] [$repo] Fetching merged PRs..." >&2
+
+        local jq_user_filter=""
+        if [[ -n "$user_filter" ]]; then
+            local user_conditions=""
+            IFS=',' read -rA users_arr <<< "$user_filter"
+            for u in "${users_arr[@]}"; do
+                [[ -n "$user_conditions" ]] && user_conditions+=" or "
+                user_conditions+=".user.login == \"$u\""
+            done
+            jq_user_filter="| select($user_conditions)"
+        fi
+
+        # Bot filter for jq
+        local jq_bot_filter=""
+        if [[ "$include_bots" != "true" ]]; then
+            jq_bot_filter="| select(.user.login | test(\"$bot_patterns\") | not)"
+        fi
+
+        gh api "repos/$repo/pulls?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null | \
+        jq -r --arg since "$since_iso" --arg until "$until_iso" "
+            .[]
+            | select(.merged_at != null and .merged_at >= \$since and .merged_at <= \$until)
+            $jq_bot_filter
+            $jq_user_filter
+            | [.number, .user.login, .title, .merged_at, .html_url, .head.ref, .base.ref]
+            | @tsv
+        " 2>/dev/null | while IFS=$'\t' read -r pr_num pr_user pr_title merged_at pr_url head_ref base_ref; do
+            [[ -z "$pr_num" ]] && continue
+            echo "#### PR #$pr_num: $pr_title"
+            echo ""
+            echo "- **Author:** \`$pr_user\`"
+            echo "- **Merged:** ${merged_at:0:10}"
+            echo "- **Branch:** \`$head_ref\` → \`$base_ref\`"
+            echo "- **URL:** $pr_url"
+            echo ""
+            echo "**Commits:**"
+            local commits_json=$(gh api "repos/$repo/pulls/$pr_num/commits?per_page=100" 2>/dev/null)
+            echo "$commits_json" | jq -r '.[] | "- [`\(.sha[0:7])`] \(.commit.author.date | split("T")[0]): \(.commit.message | split("\n")[0])"' 2>/dev/null || echo "- (error)"
+            # Collect SHAs for deduplication later
+            local shas=$(echo "$commits_json" | jq -r '.[].sha' 2>/dev/null)
+            pr_commit_shas+="$shas"$'\n'
+            echo ""
+        done
+
+        # ============ OPEN PRs ============
+        echo "### Open Pull Requests"
+        echo ""
+        echo "[INFO] [$repo] Fetching open PRs..." >&2
+
+        gh api "repos/$repo/pulls?state=open&sort=updated&direction=desc&per_page=100" 2>/dev/null | \
+        jq -r --arg since "$since_iso" "
+            .[]
+            | select(.updated_at >= \$since)
+            $jq_bot_filter
+            $jq_user_filter
+            | [.number, .user.login, .title, .created_at, .updated_at, .html_url, .head.ref, .draft]
+            | @tsv
+        " 2>/dev/null | while IFS=$'\t' read -r pr_num pr_user pr_title created_at updated_at pr_url head_ref is_draft; do
+            [[ -z "$pr_num" ]] && continue
+            local draft_tag=""
+            [[ "$is_draft" == "true" ]] && draft_tag=" [DRAFT]"
+
+            echo "#### PR #$pr_num: $pr_title$draft_tag"
+            echo ""
+            echo "- **Author:** \`$pr_user\`"
+            echo "- **Created:** ${created_at:0:10} | **Updated:** ${updated_at:0:10}"
+            echo "- **Branch:** \`$head_ref\`"
+            echo "- **URL:** $pr_url"
+            echo ""
+            echo "**Commits:**"
+            local commits_json=$(gh api "repos/$repo/pulls/$pr_num/commits?per_page=100" 2>/dev/null)
+            echo "$commits_json" | jq -r '.[] | "- [`\(.sha[0:7])`] \(.commit.author.date | split("T")[0]): \(.commit.message | split("\n")[0])"' 2>/dev/null || echo "- (error)"
+            local shas=$(echo "$commits_json" | jq -r '.[].sha' 2>/dev/null)
+            pr_commit_shas+="$shas"$'\n'
+            echo ""
+        done
+
+        # ============ COMMITS ON DEFAULT BRANCH ============
+        echo "### Commits on Default Branch"
+        echo ""
+        echo "[INFO] [$repo] Fetching default branch commits..." >&2
+
+        local commit_jq_filter=""
+        if [[ -n "$user_filter" ]]; then
+            local user_conditions=""
+            IFS=',' read -rA users_arr <<< "$user_filter"
+            for u in "${users_arr[@]}"; do
+                [[ -n "$user_conditions" ]] && user_conditions+=" or "
+                user_conditions+="(.author.login == \"$u\") or (.commit.author.name == \"$u\")"
+            done
+            commit_jq_filter="| select($user_conditions)"
+        fi
+
+        local commit_bot_filter=""
+        if [[ "$include_bots" != "true" ]]; then
+            commit_bot_filter="| select((.author.login // \"\") | test(\"$bot_patterns\") | not)"
+        fi
+
+        gh api "repos/$repo/commits?since=$since_iso&until=$until_iso&per_page=100" 2>/dev/null | \
+        jq -r "
+            .[]
+            $commit_bot_filter
+            $commit_jq_filter
+            | \"[\(.commit.author.date | split(\"T\")[0])] [\`\(.sha[0:7])\`] (\(.author.login // .commit.author.name)) \(.commit.message | split(\"\n\")[0])\"
+        " 2>/dev/null | sort -r
+
+        echo ""
+
+        # ============ FEATURE BRANCH COMMITS (not in PRs) ============
+        echo "### Feature Branch Commits (not yet in PRs)"
+        echo ""
+        echo "[INFO] [$repo] Fetching feature branch commits..." >&2
+
+        # Get branches with recent activity
+        local branches_json=$(gh api "repos/$repo/branches?per_page=100" 2>/dev/null)
+        local default_branch=$(gh api "repos/$repo" --jq '.default_branch' 2>/dev/null)
+        local feature_commits=""
+
+        # Collect all PR commit SHAs for deduplication (need to re-fetch since subshell)
+        local all_pr_shas=$(gh api "repos/$repo/pulls?state=all&sort=updated&direction=desc&per_page=50" 2>/dev/null | \
+            jq -r ".[] | select(.updated_at >= \"$since_iso\") | .number" 2>/dev/null | \
+            while read -r pr_num; do
+                [[ -z "$pr_num" ]] && continue
+                gh api "repos/$repo/pulls/$pr_num/commits?per_page=100" 2>/dev/null | jq -r '.[].sha' 2>/dev/null
+            done | sort -u)
+
+        # Also get default branch commits for deduplication
+        local default_shas=$(gh api "repos/$repo/commits?since=$since_iso&until=$until_iso&per_page=100" 2>/dev/null | \
+            jq -r '.[].sha' 2>/dev/null)
+
+        local known_shas=$(echo -e "$all_pr_shas\n$default_shas" | sort -u)
+
+        # Check each non-default branch for recent commits
+        echo "$branches_json" | jq -r '.[].name' 2>/dev/null | while read -r branch; do
+            [[ -z "$branch" ]] && continue
+            [[ "$branch" == "$default_branch" ]] && continue
+
+            # Get commits on this branch in the date range
+            local branch_commits=$(gh api "repos/$repo/commits?sha=$branch&since=$since_iso&until=$until_iso&per_page=30" 2>/dev/null)
+            [[ -z "$branch_commits" ]] && continue
+
+            echo "$branch_commits" | jq -r --arg known "$known_shas" --arg bot_pat "$bot_patterns" --argjson include_bots "$([[ "$include_bots" == "true" ]] && echo true || echo false)" '
+                .[]
+                | select(
+                    (.sha as $s | ($known | split("\n") | map(select(. != "")) | index($s) | not))
+                    and (if $include_bots then true else ((.author.login // "") | test($bot_pat) | not) end)
+                )
+                | "[\(.commit.author.date | split("T")[0])] [`\(.sha[0:7])`] (\(.author.login // .commit.author.name)) [\(.sha | .[0:40])] \(.commit.message | split("\n")[0])"
+            ' 2>/dev/null | while read -r line; do
+                # Apply user filter
+                if [[ -n "$user_filter" ]]; then
+                    local commit_author=$(echo "$line" | sed -n 's/.*(\([^)]*\)).*/\1/p')
+                    local matched=false
+                    IFS=',' read -rA users_arr <<< "$user_filter"
+                    for u in "${users_arr[@]}"; do
+                        [[ "$commit_author" == "$u" ]] && matched=true && break
+                    done
+                    [[ "$matched" != "true" ]] && continue
+                fi
+                # Remove the full SHA we added for deduplication
+                echo "$line" | sed 's/ \[[a-f0-9]\{40\}\]//'
+            done
+        done | sort -r | uniq
+
+        echo ""
+
+        # ============ ISSUES (Detected) ============
+        echo "### Issues (Detected in Period)"
+        echo ""
+        echo "[INFO] [$repo] Fetching issues..." >&2
+        echo "_Note: Issues are listed for awareness - not necessarily completed work._"
+        echo ""
+
+        # Issues opened in period
+        echo "**Opened:**"
+        local opened_issues=$(gh api "repos/$repo/issues?state=all&sort=created&direction=desc&per_page=100" 2>/dev/null | \
+            jq -r --arg since "$since_iso" --arg until "$until_iso" '
+                .[]
+                | select(.pull_request == null)
+                | select(.created_at >= $since and .created_at <= $until)
+                | "- #\(.number): \(.title) (\(.user.login), \(.created_at | split("T")[0]))"
+            ' 2>/dev/null)
+
+        if [[ -n "$opened_issues" ]]; then
+            echo "$opened_issues"
+        else
+            echo "_None_"
+        fi
+        echo ""
+
+        # Issues closed in period
+        echo "**Closed:**"
+        local closed_issues=$(gh api "repos/$repo/issues?state=closed&sort=updated&direction=desc&per_page=100" 2>/dev/null | \
+            jq -r --arg since "$since_iso" --arg until "$until_iso" '
+                .[]
+                | select(.pull_request == null)
+                | select(.closed_at != null and .closed_at >= $since and .closed_at <= $until)
+                | "- #\(.number): \(.title) (closed \(.closed_at | split("T")[0]))"
+            ' 2>/dev/null)
+
+        if [[ -n "$closed_issues" ]]; then
+            echo "$closed_issues"
+        else
+            echo "_None_"
+        fi
+        echo ""
+        echo "---"
+        echo ""
+    }
+
+    # Main report function
+    _gh_activity_report() {
+        echo "# GitHub Activity Report"
+        echo ""
+        echo "| Field | Value |"
+        echo "|-------|-------|"
+        if [[ ${#repos_arr[@]} -gt 1 ]]; then
+            echo "| **Repositories** | ${repos_arr[*]} |"
+        else
+            echo "| **Repository** | \`${repos_arr[1]}\` |"
+        fi
+        echo "| **Date Range** | $since_date to $until_date |"
+        echo "| **Users** | ${users:-All contributors} |"
+        echo "| **Bots** | $([[ "$include_bots" == "true" ]] && echo "Included" || echo "Excluded") |"
+        echo "| **Generated** | $(date '+%Y-%m-%d %H:%M:%S') |"
+        echo ""
+        echo "---"
+        echo ""
+
+        # Process each repo
+        for repo in "${repos_arr[@]}"; do
+            [[ -z "$repo" ]] && continue
+            _gh_activity_single_repo "$repo"
+        done
+
+        echo "_Feed this to Claude for memo generation._"
+    }
+
+    # Run and output
+    if [[ -n "$output_file" ]]; then
+        _gh_activity_report > "$output_file"
+        echo "[DONE] Written to $output_file" >&2
+    else
+        _gh_activity_report
+    fi
+
+    echo "[DONE] Done!" >&2
+}
+
+memo() {
+    # Generate GitHub activity report with LLM prompt wrapper for memo generation
+    # Wraps gh-activity output with a prompt suitable for ChatGPT/Claude
+
+    local repos="$1"
+    local users="${2:-}"
+    local since="${3:-$(date -v-7d +%Y-%m-%d)}"
+    local until="${4:-$(date +%Y-%m-%d)}"
+
+    if [[ -z "$repos" ]]; then
+        cat >&2 << 'EOF'
+memo: Generate GitHub activity report with LLM prompt for memo creation
+
+Usage: memo <repo>[,repo2,...] [users] [since] [until]
+
+Arguments:
+  repo      Comma-separated repositories in owner/name format (required)
+  users     Comma-separated GitHub usernames (optional, "" for all)
+  since     Start date YYYY-MM-DD (optional, defaults to 7 days ago)
+  until     End date YYYY-MM-DD (optional, defaults to today)
+
+Features:
+  - Fetches merged PRs, open PRs, commits, and issues
+  - Excludes bot accounts by default
+  - Includes feature branch commits not yet in PRs
+  - Wraps output with LLM prompt for memo generation
+
+Examples:
+  # Single repo, last 7 days, all contributors
+  memo stimuler/flutter-app
+
+  # Multiple repos
+  memo stimuler/flutter-app,stimuler/backend-old "" 2026-01-06 2026-01-12
+
+  # Specific users
+  memo stimuler/flutter-app "akshatbaranwal,ikram-droid"
+
+  # Specific users with date range
+  memo stimuler/backend-old "akshatbaranwal" 2026-01-05 2026-01-12
+
+  # Copy to clipboard for pasting into ChatGPT/Claude
+  memo stimuler/flutter-app | pbcopy
+
+Workflow:
+  1. Run memo command to generate report with LLM prompt
+  2. Copy output (or pipe to pbcopy)
+  3. Paste into ChatGPT/Claude to generate formatted memo
+EOF
+        return 1
+    fi
+
+    echo "Generating memo for $repos ($since to $until)..." >&2
+    [[ -n "$users" ]] && echo "Filtered to: $users" >&2
+    echo "" >&2
+
+    # Print the prompt
+    cat << 'PROMPT'
+You are a technical writer creating weekly engineering memos. Below is a GitHub activity report. Create a concise memo in this format:
+
+```
+<Date Range>
+
+<Feature Area>:
+Meta: <Why this matters, 1-2 sentences>
+Specifics: <What was done, technical details>
+```
+
+Guidelines:
+- Group related PRs/commits into logical feature areas (don't list individual PRs)
+- Focus on WHAT was accomplished and WHY, not HOW
+- Ignore merge commits, version bumps, and trivial fixes
+- Keep each section to 2-4 lines max
+- Aim for 3-6 feature areas total
+
+---
+
+PROMPT
+
+    # Run gh-activity with appropriate arguments
+    if [[ -n "$users" ]]; then
+        gh-activity "$repos" --users "$users" --since "$since" --until "$until"
+    else
+        gh-activity "$repos" --since "$since" --until "$until"
+    fi
+}

@@ -27,7 +27,7 @@ alias lr='ls -hartl'
 
 alias cat='bat -pp'
 
-alias vs='cursor . && sleep 1 && exit'
+alias vs='code . && sleep 1 && exit'
 
 alias du="ncdu --color dark -rr -x --exclude .git --exclude node_modules"
 
@@ -43,6 +43,7 @@ alias vpc_search="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/pyth
 alias cld='claude --dangerously-skip-permissions'
 
 alias gl='git log'
+alias gt='git status'
 
 alias lf='cd $HOME/Documents/MyCodes/Stimuler/local_files'
 
