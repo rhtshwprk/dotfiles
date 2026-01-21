@@ -113,6 +113,7 @@ zstyle ':omz:plugins:*' aliases no
 
 fpath+=${ZSH_CUSTOM:-${ZSH:-~/.oh-my-zsh}/custom}/plugins/zsh-completions/src
 fpath+="$(brew --prefix)/share/zsh/site-functions"
+fpath=(~/.zsh/completions $fpath)
 source $ZSH/oh-my-zsh.sh
 
 # User configuration

@@ -1,0 +1,16 @@
+#compdef lv
+
+_lv() {
+  local vault_dir="$HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault"
+  local -a threads
+
+  if [[ -d "$vault_dir/threads" ]]; then
+    threads=(${(f)"$(ls -1 "$vault_dir/threads/"*.md 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.md$//')"})
+  fi
+
+  if (( ${#threads} > 0 )); then
+    _describe 'thread-id' threads
+  fi
+}
+
+_lv

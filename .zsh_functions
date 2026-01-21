@@ -1721,8 +1721,6 @@ EOF
             [[ -z "$repo" ]] && continue
             _gh_activity_single_repo "$repo"
         done
-
-        echo "_Feed this to Claude for memo generation._"
     }
 
     # Run and output
@@ -1798,6 +1796,8 @@ You are a technical writer creating weekly engineering memos. Below is a GitHub 
 ```
 <Date Range>
 
+<Repo Name>
+
 <Feature Area>:
 Meta: <Why this matters, 1-2 sentences>
 Specifics: <What was done, technical details>
@@ -1820,4 +1820,27 @@ PROMPT
     else
         gh-activity "$repos" --since "$since" --until "$until"
     fi
+}
+
+# Learning vault - personal knowledge management
+# Usage: lv          -> fresh session with dashboard
+#        lv <thread> -> continue specific thread (supports tab completion)
+lv() {
+  local vault_dir="$HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault"
+  cd "$vault_dir" || return 1
+
+  if [[ -z "$1" ]]; then
+    # No argument - fresh session with dashboard
+    claude .
+  else
+    # Thread ID provided - continue that thread with context
+    local thread_id="$1"
+    claude "Read the thread threads/${thread_id}.md and show me:
+1. Current status and confidence level
+2. Key learnings so far (from Retrieval Summary)
+3. Open loops that need resolution
+4. Any scratchpad notes from last session
+
+Then ask what I'd like to explore or continue with."
+  fi
 }

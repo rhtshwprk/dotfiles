@@ -44,8 +44,14 @@ alias cld='claude --dangerously-skip-permissions'
 
 alias gl='git log'
 alias gt='git status'
+alias gf='git fetch'
 
 alias lf='cd $HOME/Documents/MyCodes/Stimuler/local_files'
 
 alias pms='cd $HOME/Documents/MyCodes/Stimuler/paywall-system'
+
+alias glow='glow -w0'
+
+# lv is now a function in ~/.zsh_functions with autocomplete
+alias lvc='cd $HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault && claude -c'
 
