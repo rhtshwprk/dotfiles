@@ -4,7 +4,30 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Overview
 
-This is a personal dotfiles repository for macOS that configures a Zsh environment with oh-my-zsh, custom functions, and development tools.
+This is a personal dotfiles repository for macOS. It configures a Zsh environment with oh-my-zsh and custom functions, and manages Claude Code configuration. Files are symlinked from this repo into `~`.
+
+## Structure
+
+```
+.zshrc                              → ~/.zshrc
+.zsh_aliases                        → ~/.zsh_aliases
+.zsh_functions                      → ~/.zsh_functions
+.zsh/completions/_lv                → ~/.zsh/completions/_lv
+.claude/settings.json               → ~/.claude/settings.json
+.claude/settings.local.json         → ~/.claude/settings.local.json
+.claude/statusline-command.sh       → ~/.claude/statusline-command.sh
+.claude/hooks/explore-model-override.sh → ~/.claude/hooks/explore-model-override.sh
+.claude/commands/codex-plan-review.md   → ~/.claude/commands/codex-plan-review.md
+ec2_list.py                         (standalone script)
+```
+
+## Claude Code Configuration
+
+- `settings.json` — Main config: permissions, hook bindings, env vars (agent teams enabled), status line config
+- `settings.local.json` — Machine-specific permission overrides
+- `hooks/explore-model-override.sh` — PreToolUse hook that overrides the Explore subagent model from haiku to opus
+- `commands/codex-plan-review.md` — Custom `/codex-plan-review` slash command that orchestrates a 5-phase plan review with OpenAI Codex (GPT-5.3 xhigh)
+- `statusline-command.sh` — Custom status line showing user@host, cwd, git branch, model name, and context usage
 
 ## Key Commands
 
@@ -25,10 +48,15 @@ This is a personal dotfiles repository for macOS that configures a Zsh environme
 
 ## Architecture
 
-The repository follows a flat structure with three main files:
+The repository mirrors the home directory structure. All files are manually symlinked to `~`.
+
+### Zsh
 - `.zshrc` - Main Zsh configuration that sources aliases and functions, manages oh-my-zsh, and initializes development environments
 - `.zsh_aliases` - Simple command shortcuts and aliases
 - `.zsh_functions` - Complex shell functions for various tasks
+
+### Claude Code
+- `.claude/` - Claude Code settings, hooks, custom commands, and status line script (see Claude Code Configuration above)
 
 ## Important Functions
 
