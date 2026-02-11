@@ -951,7 +951,7 @@ gb() {
     echo ""
 
     # Column headers with proper spacing
-    printf "%-63s %-18s %-91s %s\n" "Branch" "Updated" "Commit Message" "SHA"
+    printf "%-50s %-20s %-18s %-80s %s\n" "Branch" "Author" "Updated" "Commit Message" "SHA"
     printf '─%.0s' {1..195}
     echo ""
 
@@ -971,7 +971,7 @@ gb() {
     declare -A seen_branches
 
     # CRITICAL FIX: Use process substitution instead of pipe to avoid subshell
-    while IFS='|' read -r source branch timestamp date subject sha; do
+    while IFS='|' read -r source branch timestamp date author subject sha; do
 
         # Skip HEAD and other symbolic refs
         if [[ "$branch" == *"HEAD"* ]]; then
@@ -1043,23 +1043,29 @@ gb() {
         fi
 
         # Truncate commit message if needed (leaving space for other columns)
-        local max_subject_length=90
+        local max_subject_length=79
         if [[ ${#subject} -gt $max_subject_length ]]; then
-            subject="${subject:0:$max_subject_length}..."
+            subject="${subject:0:$max_subject_length}…"
+        fi
+
+        # Truncate author name if needed
+        local max_author_length=19
+        if [[ ${#author} -gt $max_author_length ]]; then
+            author="${author:0:$max_author_length}…"
         fi
 
         # Format and print the row
-        printf "%-63s %-18s %-91s %s\n" "$display_branch" "$relative_time" "$subject" "$sha"
+        printf "%-50s %-20s %-18s %-80s %s\n" "$display_branch" "$author" "$relative_time" "$subject" "$sha"
 
     done < <(
         # Process substitution starts here - this runs in a separate process
         # but the while loop stays in the main shell
         {
             git for-each-ref --sort=-committerdate \
-                --format='local|%(refname:short)|%(committerdate:unix)|%(committerdate:short)|%(contents:subject)|%(objectname:short)' \
+                --format='local|%(refname:short)|%(committerdate:unix)|%(committerdate:short)|%(authorname)|%(contents:subject)|%(objectname:short)' \
                 refs/heads/
             git for-each-ref --sort=-committerdate \
-                --format='remote|%(refname:short)|%(committerdate:unix)|%(committerdate:short)|%(contents:subject)|%(objectname:short)' \
+                --format='remote|%(refname:short)|%(committerdate:unix)|%(committerdate:short)|%(authorname)|%(contents:subject)|%(objectname:short)' \
                 refs/remotes/origin/
         } | sort -t'|' -k3 -rn
     )
@@ -1831,11 +1837,11 @@ lv() {
 
   if [[ -z "$1" ]]; then
     # No argument - fresh session with dashboard
-    claude .
+    claude --dangerously-skip-permissions .
   else
     # Thread ID provided - continue that thread with context
     local thread_id="$1"
-    claude "Read the thread threads/${thread_id}.md and show me:
+    claude --dangerously-skip-permissions "Read the thread threads/${thread_id}.md and show me:
 1. Current status and confidence level
 2. Key learnings so far (from Retrieval Summary)
 3. Open loops that need resolution

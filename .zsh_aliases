@@ -41,6 +41,7 @@ alias ec2ls="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $
 alias vpc_search="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $HOME/Documents/MyCodes/personal_scripts/python/vpc-services-checker.py"
 
 alias cld='claude --dangerously-skip-permissions'
+alias cdx='codex --dangerously-bypass-approvals-and-sandbox'
 
 alias gl='git log'
 alias gt='git status'
@@ -53,5 +54,5 @@ alias pms='cd $HOME/Documents/MyCodes/Stimuler/paywall-system'
 alias glow='glow -w0'
 
 # lv is now a function in ~/.zsh_functions with autocomplete
-alias lvc='cd $HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault && claude -c'
+alias lvc='cd $HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault && claude --dangerously-skip-permissions -c'
 
