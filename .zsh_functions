@@ -531,7 +531,7 @@ gwa () {
 		worktree_base="$(dirname "$repo_root")"
 	fi
 	local new_worktree_path="$worktree_base/$safe_branch"
-	if git worktree list | grep -q "$new_worktree_path"
+	if git worktree list | grep -qE "^${new_worktree_path} "
 	then
 		echo "→ Worktree already exists for branch '$branch'"
 		local target_dir="$new_worktree_path$relative_path"
@@ -1103,8 +1103,9 @@ al() {
             # Remove microseconds and timezone, keep just the datetime
             ts_clean="${timestamp%%.*}"
             ts_clean="${ts_clean%%+*}"
-            # Parse as UTC time (the -u flag is important!)
-            ts_epoch=$(TZ=UTC date -j -f "%Y-%m-%dT%H:%M:%S" "$ts_clean" "+%s" 2>/dev/null)
+            # Parse as local time (AWS CLI returns timestamps with local TZ offset,
+            # which we stripped above, so the bare datetime is in local time)
+            ts_epoch=$(date -j -f "%Y-%m-%dT%H:%M:%S" "$ts_clean" "+%s" 2>/dev/null)
         else
             # Linux date command handles ISO 8601 format directly
             ts_epoch=$(date -d "${timestamp}" "+%s" 2>/dev/null)
@@ -1250,9 +1251,9 @@ except Exception as e:
     sys.exit(1)
 PYEOF
 ) || return 1
-    local formatted=$(echo "$output" | /opt/homebrew/bin/jq .)
-    echo "$formatted" | /usr/bin/pbcopy
-    echo "$formatted" | /opt/homebrew/bin/jq -C .
+    local formatted=$(printf '%s\n' "$output" | /opt/homebrew/bin/jq .)
+    printf '%s\n' "$formatted" | /usr/bin/pbcopy
+    printf '%s\n' "$formatted" | /opt/homebrew/bin/jq -C .
 }
 
 function aws_ec2_alarm_summary () {
