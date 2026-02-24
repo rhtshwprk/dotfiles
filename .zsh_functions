@@ -1204,36 +1204,283 @@ function tmcp() {
 }
 
 fsdoc() {
-    [[ -z "$1" ]] && { echo "Usage: fsdoc <path>  (e.g., users/abc123 or users/abc123/orders)"; return 1; }
-    local path=$(echo "$1" | sed 's#/\+#/#g; s#^/##; s#/$##; s#^[[:space:]]*##; s#[[:space:]]*$##')
-    [[ -z "$path" ]] && { echo "Error: Empty path provided"; return 1; }
+    # --- Help text ---
+    local _fsdoc_help
+    read -r -d '' _fsdoc_help <<'HELPEOF'
+fsdoc — Fetch Firestore documents and collections
+
+USAGE
+  fsdoc <path>                        Fetch a single document or collection
+  fsdoc <path> [options]              Fetch a collection with query options
+  fsdoc -q                            Interactive query builder
+
+PATH FORMAT
+  Even segments → document     users/abc123
+  Odd segments  → collection   users  or  users/abc123/orders
+
+QUERY OPTIONS (collection paths only)
+  -l, --limit N                Limit to N documents (server-side)
+  -s, --sort FIELD             Order results by FIELD (ascending by default)
+      --asc                    Sort ascending (default)
+      --desc                   Sort descending
+  -w, --where FIELD OP VALUE   Filter documents (repeatable, conditions are ANDed)
+
+SUPPORTED OPERATORS FOR --where
+  ==   !=   <   >   <=   >=   in   not-in   array_contains   array_contains_any
+
+VALUE AUTO-TYPING FOR --where
+  Numbers (42, 3.14)       → numeric
+  true / false             → boolean
+  Comma-separated with in  → list   (e.g. "active,pending")
+  Everything else          → string
+
+EXAMPLES
+  fsdoc users/abc123
+  fsdoc users/abc123/orders
+  fsdoc users/abc123/orders --limit 10
+  fsdoc users/abc123/orders -s createdAt --desc -l 10
+  fsdoc users/abc123/orders -w status == completed
+  fsdoc users/abc123/orders -w status == active -w total > 100 -s createdAt --desc -l 5
+  fsdoc users/abc123/orders -w status in "active,pending,completed"
+  fsdoc -q
+HELPEOF
+
+    # --- Argument parsing ---
+    local path="" limit="" sort_field="" sort_dir="ASCENDING" interactive=0
+    local -a where_clauses
+
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -h|--help)
+                printf '%s\n' "$_fsdoc_help"
+                return 0
+                ;;
+            -q|--query)
+                interactive=1; shift
+                ;;
+            -l|--limit)
+                [[ -z "$2" ]] && { echo "Error: --limit requires a number" >&2; return 1; }
+                limit="$2"; shift 2
+                ;;
+            -s|--sort)
+                [[ -z "$2" ]] && { echo "Error: --sort requires a field name" >&2; return 1; }
+                sort_field="$2"; shift 2
+                ;;
+            --asc)
+                sort_dir="ASCENDING"; shift
+                ;;
+            --desc)
+                sort_dir="DESCENDING"; shift
+                ;;
+            -w|--where)
+                [[ $# -lt 4 ]] && { echo "Error: --where requires FIELD OP VALUE (got $(($# - 1)) args)" >&2; return 1; }
+                where_clauses+=("${2}|${3}|${4}")
+                shift 4
+                ;;
+            -*)
+                echo "Error: Unknown option '$1'. See 'fsdoc -h' for help." >&2; return 1
+                ;;
+            *)
+                path="$1"; shift
+                ;;
+        esac
+    done
+
+    # --- Interactive query builder ---
+    if (( interactive )); then
+        local _cyan=$'\033[1;36m' _yellow=$'\033[0;33m' _green=$'\033[0;32m'
+        local _dim=$'\033[2m' _bold=$'\033[1m' _reset=$'\033[0m'
+
+        printf '\n%s╭─ fsdoc query builder ─────────────────────────────╮%s\n\n' "$_bold" "$_reset"
+
+        # Path (required, re-prompt if empty)
+        while [[ -z "$path" ]]; do
+            read "path?  ${_cyan}Path${_reset} ${_dim}(e.g. users/abc123/orders)${_reset}: "
+            path="${path#"${path%%[^[:space:]]*}"}"
+            path="${path%"${path##*[^[:space:]]}"}"
+            local -a _pp=(${(s:/:)path}); path="${(j:/:)_pp}"
+            [[ -z "$path" ]] && printf '  %sPath cannot be empty.%s\n' "$_yellow" "$_reset"
+        done
+
+        local _iq_parts=(${(s:/:)path})
+        if (( ${#_iq_parts} % 2 == 0 )); then
+            printf '\n  %sDocument path detected. Use "fsdoc %s" directly.%s\n' "$_yellow" "$path" "$_reset"
+            printf '%s╰───────────────────────────────────────────────────╯%s\n\n' "$_bold" "$_reset"
+            return 1
+        fi
+
+        printf '  %s→ Collection detected: "%s"%s\n\n' "$_green" "${_iq_parts[-1]}" "$_reset"
+
+        # Limit
+        local _iq_limit
+        read "_iq_limit?  ${_cyan}Limit${_reset} ${_dim}(number, Enter to skip)${_reset}: "
+        if [[ -n "$_iq_limit" ]]; then
+            if ! [[ "$_iq_limit" =~ ^[1-9][0-9]*$ ]]; then
+                echo "  ${_yellow}Invalid limit, skipping.${_reset}"
+            else
+                limit="$_iq_limit"
+            fi
+        fi
+
+        # Sort field
+        local _iq_sort
+        read "_iq_sort?  ${_cyan}Sort by field${_reset} ${_dim}(Enter to skip)${_reset}: "
+        if [[ -n "$_iq_sort" ]]; then
+            sort_field="$_iq_sort"
+            # Sort direction
+            local _iq_dir
+            read "_iq_dir?  ${_cyan}Sort direction${_reset} ${_dim}(asc/desc)${_reset} [asc]: "
+            if [[ "$_iq_dir" =~ ^[Dd] ]]; then
+                sort_dir="DESCENDING"
+            fi
+        fi
+
+        # Where filters
+        local _iq_add_filter
+        read "_iq_add_filter?  ${_cyan}Add a filter?${_reset} [y/N]: "
+        while [[ "$_iq_add_filter" =~ ^[Yy]$ ]]; do
+            local _iq_field _iq_op _iq_val
+            read "_iq_field?    ${_cyan}Field${_reset}: "
+            read "_iq_op?    ${_cyan}Operator${_reset} ${_dim}(==, !=, <, >, <=, >=, in, not-in)${_reset}: "
+            read "_iq_val?    ${_cyan}Value${_reset}: "
+            if [[ -n "$_iq_field" && -n "$_iq_op" && -n "$_iq_val" ]]; then
+                where_clauses+=("${_iq_field}|${_iq_op}|${_iq_val}")
+            else
+                printf '    %sIncomplete filter, skipping.%s\n' "$_yellow" "$_reset"
+            fi
+            read "_iq_add_filter?  ${_cyan}Add another filter?${_reset} [y/N]: "
+        done
+
+        # Summary
+        printf '\n  %s── Query Summary ──────────────────────────────────%s\n' "$_dim" "$_reset"
+        printf '  %sPath:%s    %s\n' "$_bold" "$_reset" "$path"
+        [[ -n "$limit" ]] && printf '  %sLimit:%s   %s\n' "$_bold" "$_reset" "$limit"
+        if [[ -n "$sort_field" ]]; then
+            local _dir_label="asc"
+            [[ "$sort_dir" == "DESCENDING" ]] && _dir_label="desc"
+            printf '  %sSort:%s    %s (%s)\n' "$_bold" "$_reset" "$sort_field" "$_dir_label"
+        fi
+        if (( ${#where_clauses[@]} > 0 )); then
+            printf '  %sFilters:%s ' "$_bold" "$_reset"
+            local _first=1
+            for _wc in "${where_clauses[@]}"; do
+                local _f="${_wc%%|*}" _rest="${_wc#*|}" _o _v
+                _o="${_rest%%|*}"; _v="${_rest#*|}"
+                (( _first )) && _first=0 || printf ', '
+                printf '%s %s %s' "$_f" "$_o" "$_v"
+            done
+            printf '\n'
+        fi
+        printf '  %s──────────────────────────────────────────────────%s\n\n' "$_dim" "$_reset"
+
+        local _iq_confirm
+        read "_iq_confirm?  Run this query? [Y/n]: "
+        [[ "$_iq_confirm" =~ ^[Nn]$ ]] && { printf '%s╰───────────────────────────────────────────────────╯%s\n\n' "$_bold" "$_reset"; return 0; }
+
+        printf '%s╰───────────────────────────────────────────────────╯%s\n\n' "$_bold" "$_reset"
+    fi
+
+    # --- Validate path ---
+    [[ -z "$path" ]] && { echo "Error: Path required. See 'fsdoc -h' or try 'fsdoc -q'." >&2; return 1; }
+    path="${path#"${path%%[^[:space:]]*}"}"
+    path="${path%"${path##*[^[:space:]]}"}"
+    local -a _pp=(${(s:/:)path}); path="${(j:/:)_pp}"
+    [[ -z "$path" ]] && { echo "Error: Empty path provided" >&2; return 1; }
+
     local parts=(${(s:/:)path})
     local mode="doc"
+    local has_query_flags=0
+    [[ -n "$limit" || -n "$sort_field" || ${#where_clauses[@]} -gt 0 ]] && has_query_flags=1
+
     if (( ${#parts} % 2 == 1 )); then
-        read "reply?Collection path detected. Fetch all documents? [Y/n] "
-        [[ "$reply" =~ ^[Nn]$ ]] && return 0
         mode="collection"
+        # If no query flags and not interactive, show Y/n prompt
+        if (( ! has_query_flags && ! interactive )); then
+            read "reply?Collection path detected. Fetch all documents? [Y/n] "
+            [[ "$reply" =~ ^[Nn]$ ]] && return 0
+        fi
     fi
+
+    # --- Validate flags vs mode ---
+    if [[ "$mode" == "doc" && $has_query_flags -eq 1 ]]; then
+        echo "Error: --limit, --sort, and --where only apply to collection paths." >&2
+        return 1
+    fi
+    if [[ "$sort_dir" == "DESCENDING" && -z "$sort_field" && $interactive -eq 0 ]]; then
+        echo "Error: --desc requires --sort FIELD." >&2
+        return 1
+    fi
+    if [[ -n "$limit" ]] && ! [[ "$limit" =~ ^[1-9][0-9]*$ ]]; then
+        echo "Error: --limit must be a positive integer." >&2
+        return 1
+    fi
+
+    # --- Fetch via Python ---
     local output
     output=$(GOOGLE_APPLICATION_CREDENTIALS="/Users/akshat/Documents/MyCodes/Stimuler/backend/main/firebase_credential.json" \
-    /Users/akshat/Library/Caches/pypoetry/virtualenvs/backend-2C_Yrkd1-py3.11/bin/python - "$path" "$mode" <<'PYEOF'
+    /Users/akshat/Library/Caches/pypoetry/virtualenvs/backend-2C_Yrkd1-py3.11/bin/python - \
+    "$path" "$mode" "$limit" "$sort_field" "$sort_dir" "${where_clauses[@]}" <<'PYEOF'
 import sys, json
+
+def coerce_single(val):
+    if val.lower() == "true":
+        return True
+    if val.lower() == "false":
+        return False
+    try:
+        return int(val)
+    except ValueError:
+        pass
+    try:
+        return float(val)
+    except ValueError:
+        pass
+    return val
+
+def coerce_value(val, op):
+    if op in ("in", "not-in", "array_contains_any"):
+        return [coerce_single(v.strip()) for v in val.split(",")]
+    return coerce_single(val)
+
 try:
     from google.cloud import firestore
 except ImportError:
     print("Error: google-cloud-firestore not installed", file=sys.stderr); sys.exit(1)
-path, mode = sys.argv[1], sys.argv[2]
+
+path = sys.argv[1]
+mode = sys.argv[2]
+limit_str = sys.argv[3] if len(sys.argv) > 3 else ""
+sort_field = sys.argv[4] if len(sys.argv) > 4 else ""
+sort_dir = sys.argv[5] if len(sys.argv) > 5 else "ASCENDING"
+where_raw = sys.argv[6:]
+
 parts = path.split('/')
+where_clauses = []
+for w in where_raw:
+    field, op, val = w.split("|", 2)
+    where_clauses.append((field, op, coerce_value(val, op)))
+
 try:
     db = firestore.Client()
     ref = db
     if mode == "collection":
         for i in range(0, len(parts) - 1, 2):
             ref = ref.collection(parts[i]).document(parts[i+1])
-        docs = ref.collection(parts[-1]).stream()
+        query = ref.collection(parts[-1])
+        for field, op, val in where_clauses:
+            query = query.where(field, op, val)
+        if sort_field:
+            query = query.order_by(sort_field, direction=sort_dir)
+        if limit_str:
+            query = query.limit(int(limit_str))
+        docs = query.stream()
         result = [{**doc.to_dict(), "_id": doc.id} for doc in docs]
         if not result:
-            print(f"Error: No documents in collection '{path}'", file=sys.stderr); sys.exit(1)
+            if where_clauses or limit_str or sort_field:
+                print(f"Error: No documents matched the query on '{path}'", file=sys.stderr)
+            else:
+                print(f"Error: No documents in collection '{path}'", file=sys.stderr)
+            sys.exit(1)
         print(json.dumps(result, default=str, ensure_ascii=False))
     else:
         for i in range(0, len(parts), 2):
@@ -1254,6 +1501,26 @@ PYEOF
     local formatted=$(printf '%s\n' "$output" | /opt/homebrew/bin/jq .)
     printf '%s\n' "$formatted" | /usr/bin/pbcopy
     printf '%s\n' "$formatted" | /opt/homebrew/bin/jq -C .
+
+    # Show equivalent CLI command after interactive query
+    if (( interactive )); then
+        local _dim=$'\033[2m' _bold=$'\033[1m' _reset=$'\033[0m'
+        local _cmd="fsdoc $path"
+        for _wc in "${where_clauses[@]}"; do
+            local _f="${_wc%%|*}" _rest="${_wc#*|}" _o _v
+            _o="${_rest%%|*}"; _v="${_rest#*|}"
+            # Quote value if it contains spaces or commas
+            if [[ "$_v" == *[[:space:],]* ]]; then
+                _cmd+=" -w $_f $_o \"$_v\""
+            else
+                _cmd+=" -w $_f $_o $_v"
+            fi
+        done
+        [[ -n "$sort_field" ]] && _cmd+=" -s $sort_field"
+        [[ "$sort_dir" == "DESCENDING" ]] && _cmd+=" --desc"
+        [[ -n "$limit" ]] && _cmd+=" -l $limit"
+        printf '\n%s  Equivalent command:%s\n  %s%s%s\n\n' "$_dim" "$_reset" "$_bold" "$_cmd" "$_reset"
+    fi
 }
 
 function aws_ec2_alarm_summary () {
@@ -1831,23 +2098,158 @@ PROMPT
 
 # Learning vault - personal knowledge management
 # Usage: lv          -> fresh session with dashboard
-#        lv <thread> -> continue specific thread (supports tab completion)
+#        lv <thread> -> resume specific thread (supports tab completion)
 lv() {
   local vault_dir="$HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault"
+  local project_dir="$HOME/.claude/projects/-Users-akshat-Documents-MyCodes-Stimuler-tmp-personal-learning-vault"
+
+  if [[ "$1" == "--help" || "$1" == "-h" ]]; then
+    cat << 'EOF'
+lv - Personal Learning Vault
+
+  Learn by conversation, retain by structure. Each session maps to
+  exactly one thread. Threads are auto-created from your first message.
+
+Usage:
+  lv              New session. Shows dashboard, then start talking.
+                  A thread is auto-created from your first topic.
+
+  lv <thread>     Resume a thread. Restores your exact Claude session.
+                  Tab-complete to pick a thread.
+
+During a session:
+  "save my notes"   Consolidate scratchpad into curated sections, git commit+push
+  "show my threads" Display the dashboard
+  /compact          Compress context; open loops help Claude remember what was discussed
+
+Vault: ~/Documents/MyCodes/Stimuler/tmp/personal-learning-vault
+EOF
+    return 0
+  fi
+
   cd "$vault_dir" || return 1
 
   if [[ -z "$1" ]]; then
-    # No argument - fresh session with dashboard
-    claude --dangerously-skip-permissions .
-  else
-    # Thread ID provided - continue that thread with context
-    local thread_id="$1"
-    claude --dangerously-skip-permissions "Read the thread threads/${thread_id}.md and show me:
-1. Current status and confidence level
-2. Key learnings so far (from Retrieval Summary)
-3. Open loops that need resolution
-4. Any scratchpad notes from last session
+    # Snapshot thread files before session
+    local pre_threads
+    pre_threads=$(ls "$vault_dir/threads/"*.md 2>/dev/null | sort)
 
-Then ask what I'd like to explore or continue with."
+    # Generate session ID upfront
+    local sid
+    sid=$(uuidgen | tr '[:upper:]' '[:lower:]')
+
+    claude --dangerously-skip-permissions --session-id "$sid" .
+
+    # Find the NEW thread file created during this session
+    local post_threads
+    post_threads=$(ls "$vault_dir/threads/"*.md 2>/dev/null | sort)
+    local new_thread
+    new_thread=$(comm -13 <(echo "$pre_threads") <(echo "$post_threads") | head -1)
+
+    # Write session ID to the new thread and commit
+    if [[ -n "$new_thread" ]]; then
+      _lv_write_session_id "$new_thread" "$sid"
+      local thread_name
+      thread_name=$(basename "$new_thread" .md)
+      (
+        cd "$vault_dir" &&
+        git add "threads/${thread_name}.md" DASHBOARD.md _meta/thread_index.json &&
+        git commit -m "new thread: ${thread_name}" &&
+        git push
+      ) &>/dev/null &
+    fi
+  else
+    local thread_id="$1"
+    local thread_file="$vault_dir/threads/${thread_id}.md"
+
+    if [[ ! -f "$thread_file" ]]; then
+      echo "Thread not found: $thread_id"
+      return 1
+    fi
+
+    # Check for cached session ID in thread frontmatter
+    local session_id
+    session_id=$(grep '^session_id:' "$thread_file" 2>/dev/null | sed 's/session_id: *//')
+
+    if [[ -n "$session_id" ]] && [[ -f "$project_dir/${session_id}.jsonl" ]]; then
+      # Resume exact session
+      LV_THREAD="$thread_id" claude --dangerously-skip-permissions --resume "$session_id"
+    else
+      # No cached session — start fresh with thread context
+      local new_sid
+      new_sid=$(uuidgen | tr '[:upper:]' '[:lower:]')
+      LV_THREAD="$thread_id" claude --dangerously-skip-permissions --session-id "$new_sid" .
+      _lv_write_session_id "$thread_file" "$new_sid"
+    fi
+  fi
+}
+
+_lv_write_session_id() {
+  local thread_file="$1"
+  local sid="$2"
+  [[ ! -f "$thread_file" ]] && return
+  [[ -z "$sid" ]] && return
+
+  if grep -q '^session_id:' "$thread_file"; then
+    sed -i '' "s/^session_id:.*/session_id: $sid/" "$thread_file"
+  else
+    python3 -c "
+with open('$thread_file', 'r') as f:
+    content = f.read()
+parts = content.split('---')
+if len(parts) >= 3:
+    parts[1] = parts[1].rstrip() + '\nsession_id: $sid\n'
+    content = '---'.join(parts)
+with open('$thread_file', 'w') as f:
+    f.write(content)
+" 2>/dev/null
+  fi
+}
+
+# Flutter app worktrees - quick navigation
+# Usage: fl            -> go to flutter-app directory
+#        fl <worktree> -> go to specific worktree (supports tab completion)
+fl() {
+  local base="$HOME/Documents/MyCodes/Stimuler/flutter-app"
+  if [[ -n "$1" ]]; then
+    c "$base/$1"
+  else
+    c "$base"
+  fi
+}
+
+# Backend API worktrees - quick navigation
+# Usage: bk            -> go to backend-api directory
+#        bk <worktree> -> go to specific worktree (supports tab completion)
+bk() {
+  local base="$HOME/Documents/MyCodes/Stimuler/backend-api"
+  if [[ -n "$1" ]]; then
+    c "$base/$1"
+  else
+    c "$base"
+  fi
+}
+
+# Paywall system worktrees - quick navigation
+# Usage: pms            -> go to paywall-system directory
+#        pms <worktree> -> go to specific worktree (supports tab completion)
+pms() {
+  local base="$HOME/Documents/MyCodes/Stimuler/paywall-system"
+  if [[ -n "$1" ]]; then
+    cd "$base/$1"
+  else
+    cd "$base"
+  fi
+}
+
+# Backend (old) worktrees - quick navigation
+# Usage: bko            -> go to backend directory
+#        bko <worktree> -> go to specific worktree (supports tab completion)
+bko() {
+  local base="$HOME/Documents/MyCodes/Stimuler/backend"
+  if [[ -n "$1" ]]; then
+    c "$base/$1"
+  else
+    c "$base"
   fi
 }
