@@ -1,0 +1,16 @@
+#compdef bk
+
+_bk() {
+  local base="$HOME/Documents/MyCodes/Stimuler/backend-api"
+  local -a worktrees
+
+  if [[ -d "$base" ]]; then
+    worktrees=(${(f)"$(ls -1d "$base"/*/ 2>/dev/null | xargs -n1 basename 2>/dev/null)"})
+  fi
+
+  if (( ${#worktrees} > 0 )); then
+    _describe 'worktree' worktrees
+  fi
+}
+
+_bk

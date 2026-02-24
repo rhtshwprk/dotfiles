@@ -2,10 +2,10 @@ alias notes="c $HOME/Documents/MyCodes/Stimuler/notion"
 alias res="c $HOME/Documents/Resources"
 alias sl="c $HOME/Documents/MyCodes/Stimuler"
 alias doc="c $HOME/Documents"
-alias fl="c $HOME/Documents/MyCodes/Stimuler/flutter-app"
+# fl is now a function in ~/.zsh_functions with autocomplete
 alias dow="c $HOME/Downloads"
-alias bk="c $HOME/Documents/MyCodes/Stimuler/backend-api"
-alias bko="c $HOME/Documents/MyCodes/Stimuler/backend"
+# bk is now a function in ~/.zsh_functions with autocomplete
+# bko is now a function in ~/.zsh_functions with autocomplete
 alias mc="c $HOME/Documents/MyCodes"
 alias ..='c ..'
 
@@ -49,10 +49,12 @@ alias gf='git fetch'
 
 alias lf='cd $HOME/Documents/MyCodes/Stimuler/local_files'
 
-alias pms='cd $HOME/Documents/MyCodes/Stimuler/paywall-system'
+# pms is now a function in ~/.zsh_functions with autocomplete
 
 alias glow='glow -w0'
 
 # lv is now a function in ~/.zsh_functions with autocomplete
 alias lvc='cd $HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault && claude --dangerously-skip-permissions -c'
+
+alias pwd='pwd | tr -d "\n" | pbcopy'
 

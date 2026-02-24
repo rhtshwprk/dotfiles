@@ -1,6 +1,6 @@
 #compdef lv
 
-_lv() {
+_lv_threads() {
   local vault_dir="$HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault"
   local -a threads
 
@@ -9,8 +9,10 @@ _lv() {
   fi
 
   if (( ${#threads} > 0 )); then
-    _describe 'thread-id' threads
+    compadd -a threads
+  else
+    _message 'no threads yet'
   fi
 }
 
-_lv
+_arguments '1:thread:_lv_threads'
