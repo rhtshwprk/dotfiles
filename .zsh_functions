@@ -468,6 +468,86 @@ ec2reboot() {
     fi
 }
 
+ec2status() {
+    if [ $# -ne 2 ]; then
+        echo "Usage: ec2status <instance-name> <region>"
+        return 1
+    fi
+
+    local instance_name=$1
+    local region=$2
+
+    echo "Checking region: $region"
+
+    local instance_ids=$(aws ec2 describe-instances \
+        --region "$region" \
+        --filters "Name=tag:Name,Values=$instance_name" \
+        --query "Reservations[].Instances[].InstanceId" \
+        --output text \
+        --no-cli-pager)
+
+    if [ -n "$instance_ids" ]; then
+        local cyan='\033[96m'
+        local green='\033[92m'
+        local yellow='\033[93m'
+        local red='\033[91m'
+        local white='\033[97m'
+        local dim='\033[37m'
+        local bold='\033[1m'
+        local reset='\033[0m'
+
+        local info=$(aws ec2 describe-instances \
+            --region "$region" \
+            --instance-ids $instance_ids \
+            --query "Reservations[].Instances[].{InstanceId:InstanceId,State:State.Name,PublicIp:PublicIpAddress,PrivateIp:PrivateIpAddress,Type:InstanceType}" \
+            --output json \
+            --no-cli-pager)
+
+        local health=$(aws ec2 describe-instance-status \
+            --region "$region" \
+            --instance-ids $instance_ids \
+            --query "InstanceStatuses[].{InstanceId:InstanceId,InstanceStatus:InstanceStatus.Status,SystemStatus:SystemStatus.Status}" \
+            --output json \
+            --no-cli-pager)
+
+        echo ""
+        echo "${bold}${white}$instance_name${reset} ${dim}($region)${reset}"
+        echo ""
+
+        echo "$info" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+for i in data:
+    state = i['State']
+    sc = '\033[92m' if state == 'running' else '\033[93m' if state in ('pending','stopping') else '\033[91m'
+    print(f'  \033[96mInstance ID  \033[97m{i[\"InstanceId\"]}')
+    print(f'  \033[96mState        {sc}{state}\033[0m')
+    print(f'  \033[96mPublic IP    \033[97m{i[\"PublicIp\"] or \"N/A\"}')
+    print(f'  \033[96mPrivate IP   \033[97m{i[\"PrivateIp\"] or \"N/A\"}')
+    print(f'  \033[96mType         \033[97m{i[\"Type\"]}')
+"
+
+        echo ""
+
+        if [ -n "$health" ] && echo "$health" | python3 -c "import sys,json; sys.exit(0 if json.load(sys.stdin) else 1)" 2>/dev/null; then
+            echo "$health" | python3 -c "
+import sys, json
+data = json.load(sys.stdin)
+for h in data:
+    for label, key in [('Instance Status', 'InstanceStatus'), ('System Status', 'SystemStatus')]:
+        val = h[key]
+        vc = '\033[92m' if val == 'ok' else '\033[91m'
+        print(f'  \033[96m{label:17s}{vc}{val}\033[0m')
+"
+        else
+            echo "  ${dim}Health checks    N/A (instance not running)${reset}"
+        fi
+        echo ""
+    else
+        echo "No matching instances found in $region"
+    fi
+}
+
 gwa () {
 	# Check for --force-copy flag
 	local force_copy=false
@@ -2111,15 +2191,21 @@ lv - Personal Learning Vault
   exactly one thread. Threads are auto-created from your first message.
 
 Usage:
-  lv              New session. Shows dashboard, then start talking.
-                  A thread is auto-created from your first topic.
+  lv                        New session. Shows dashboard, then start talking.
+                            A thread is auto-created from your first topic.
 
-  lv <thread>     Resume a thread. Restores your exact Claude session.
-                  Tab-complete to pick a thread.
+  lv <thread>               Resume a thread, or create it (with confirmation).
+                            Tab-complete to pick a thread.
+
+  lv <thread> <child> ...   Resume a nested thread (created via /fp).
+                            e.g. lv us-politics tariffs impact-on-india
+
+  lv rm <thread> [child...]  Delete a thread and its nested children + sessions.
 
 During a session:
   "save my notes"   Consolidate scratchpad into curated sections, git commit+push
   "show my threads" Display the dashboard
+  /fp <topic>       Fork a child thread to explore a tangent
   /compact          Compress context; open loops help Claude remember what was discussed
 
 Vault: ~/Documents/MyCodes/Stimuler/tmp/personal-learning-vault
@@ -2129,57 +2215,157 @@ EOF
 
   cd "$vault_dir" || return 1
 
-  if [[ -z "$1" ]]; then
-    # Snapshot thread files before session
-    local pre_threads
-    pre_threads=$(ls "$vault_dir/threads/"*.md 2>/dev/null | sort)
+  # Subcommand: lv rm <thread> [child...]
+  if [[ "$1" == "rm" ]]; then
+    shift
+    if [[ -z "$1" ]]; then
+      echo "Usage: lv rm <thread> [child...]"
+      return 1
+    fi
+    local thread_path="${(j:/:)@}"
+    local thread_dir="$vault_dir/threads/${thread_path}"
+    if [[ ! -d "$thread_dir" ]]; then
+      echo "Thread not found: $thread_path"
+      return 1
+    fi
 
-    # Generate session ID upfront
+    local thread_count=$(find "$thread_dir" -name "thread.md" | wc -l | tr -d ' ')
+    echo "Will delete: $thread_path ($thread_count thread(s) including nested)"
+    echo -n "Are you sure? [y/N] "
+    read -r reply
+    if [[ ! "$reply" =~ ^[Yy]$ ]]; then
+      echo "Cancelled."
+      return 0
+    fi
+
+    # Collect session IDs before deleting files
+    local session_ids
+    session_ids=$(grep -rh '^session_id:' "$thread_dir" 2>/dev/null | sed 's/session_id: *//' | sort -u)
+
+    rm -rf "$thread_dir"
+
+    local sid
+    for sid in $session_ids; do
+      [[ -z "$sid" ]] && continue
+      [[ -f "$project_dir/${sid}.jsonl" ]] && rm "$project_dir/${sid}.jsonl" && echo "Deleted session: $sid"
+    done
+
+    .venv/bin/python bin/regen.py 2>/dev/null
+    (
+      cd "$vault_dir" &&
+      git add threads/ DASHBOARD.md _meta/ &&
+      git commit -m "remove: ${thread_path}" &&
+      git push
+    ) &>/dev/null &
+    echo "Deleted thread: $thread_path"
+    return
+  fi
+
+  if [[ -z "$1" ]]; then
+    # Bare lv — snapshot thread.md files, launch, detect new, write session_id after
+    local pre_threads
+    pre_threads=$(find "$vault_dir/threads" -name "thread.md" 2>/dev/null | sort)
+
     local sid
     sid=$(uuidgen | tr '[:upper:]' '[:lower:]')
 
-    claude --dangerously-skip-permissions --session-id "$sid" .
+    LV_SESSION_ID="$sid" claude --dangerously-skip-permissions --session-id "$sid" .
 
-    # Find the NEW thread file created during this session
     local post_threads
-    post_threads=$(ls "$vault_dir/threads/"*.md 2>/dev/null | sort)
+    post_threads=$(find "$vault_dir/threads" -name "thread.md" 2>/dev/null | sort)
     local new_thread
     new_thread=$(comm -13 <(echo "$pre_threads") <(echo "$post_threads") | head -1)
 
-    # Write session ID to the new thread and commit
     if [[ -n "$new_thread" ]]; then
       _lv_write_session_id "$new_thread" "$sid"
+      local thread_dir
+      thread_dir=$(dirname "$new_thread")
       local thread_name
-      thread_name=$(basename "$new_thread" .md)
+      thread_name=$(basename "$thread_dir")
       (
         cd "$vault_dir" &&
-        git add "threads/${thread_name}.md" DASHBOARD.md _meta/thread_index.json &&
+        git add threads/ DASHBOARD.md _meta/thread_index.json &&
         git commit -m "new thread: ${thread_name}" &&
         git push
       ) &>/dev/null &
     fi
   else
-    local thread_id="$1"
-    local thread_file="$vault_dir/threads/${thread_id}.md"
+    local thread_path="${(j:/:)@}"
+    local thread_file="$vault_dir/threads/${thread_path}/thread.md"
 
     if [[ ! -f "$thread_file" ]]; then
-      echo "Thread not found: $thread_id"
-      return 1
+      echo -n "Thread '$thread_path' doesn't exist. Create it? [y/N] "
+      read -r reply
+      if [[ ! "$reply" =~ ^[Yy]$ ]]; then
+        return 0
+      fi
+      mkdir -p "$vault_dir/threads/${thread_path}"
+      local title="${thread_path##*/}"
+      title="${title//-/ }"
+      local today=$(date +%Y-%m-%d)
+      cat > "$thread_file" <<TMPL
+---
+id: ${thread_path}
+status: active
+created: ${today}
+last_touched: ${today}
+tags: []
+confidence: 0
+session_id:
+parent:
+---
+
+# ${title}
+
+## Retrieval Summary
+
+(To be filled during wrap. 200-400 words, canonical, used for semantic search.)
+
+## Mental Model
+
+(To be filled during wrap. The "story" — causal chains, what moves what.)
+
+## Key Facts I Now Own
+
+-
+
+## Assumptions + Edge Cases
+
+-
+
+## Open Loops
+
+-
+
+## Scratchpad
+
+TMPL
+      local new_sid
+      new_sid=$(uuidgen | tr '[:upper:]' '[:lower:]')
+      _lv_write_session_id "$thread_file" "$new_sid"
+      LV_THREAD="$thread_path" LV_SESSION_ID="$new_sid" \
+        claude --dangerously-skip-permissions --session-id "$new_sid" .
+      (
+        cd "$vault_dir" &&
+        git add threads/ DASHBOARD.md _meta/thread_index.json &&
+        git commit -m "new thread: ${thread_path}" &&
+        git push
+      ) &>/dev/null &
+      return
     fi
 
-    # Check for cached session ID in thread frontmatter
     local session_id
     session_id=$(grep '^session_id:' "$thread_file" 2>/dev/null | sed 's/session_id: *//')
 
     if [[ -n "$session_id" ]] && [[ -f "$project_dir/${session_id}.jsonl" ]]; then
-      # Resume exact session
-      LV_THREAD="$thread_id" claude --dangerously-skip-permissions --resume "$session_id"
+      LV_THREAD="$thread_path" LV_SESSION_ID="$session_id" \
+        claude --dangerously-skip-permissions --resume "$session_id"
     else
-      # No cached session — start fresh with thread context
       local new_sid
       new_sid=$(uuidgen | tr '[:upper:]' '[:lower:]')
-      LV_THREAD="$thread_id" claude --dangerously-skip-permissions --session-id "$new_sid" .
       _lv_write_session_id "$thread_file" "$new_sid"
+      LV_THREAD="$thread_path" LV_SESSION_ID="$new_sid" \
+        claude --dangerously-skip-permissions --session-id "$new_sid" .
     fi
   fi
 }
