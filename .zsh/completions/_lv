@@ -1,18 +1,47 @@
 #compdef lv
 
-_lv_threads() {
+_lv() {
   local vault_dir="$HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault"
-  local -a threads
 
-  if [[ -d "$vault_dir/threads" ]]; then
-    threads=(${(f)"$(ls -1 "$vault_dir/threads/"*.md 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.md$//')"})
+  # First arg: offer subcommands + thread names
+  if (( CURRENT == 2 )); then
+    local -a completions
+    completions=("rm:Delete a thread")
+    for dir in "$vault_dir/threads"/*(N/); do
+      [[ -f "$dir/thread.md" ]] && completions+=("${dir:t}")
+    done
+    _describe 'command or thread' completions || compadd "${(@)completions%%:*}"
+    return
   fi
 
-  if (( ${#threads} > 0 )); then
-    compadd -a threads
-  else
-    _message 'no threads yet'
+  # If first arg is "rm", complete thread paths from arg 2 onward
+  if [[ "${words[2]}" == "rm" ]]; then
+    local current_path="$vault_dir/threads"
+    local i
+    for (( i=2; i < CURRENT; i++ )); do
+      current_path="$current_path/${words[$((i+1))]}"
+    done
+    [[ ! -d "$current_path" ]] && return 1
+    local -a completions
+    for dir in "$current_path"/*(N/); do
+      [[ -f "$dir/thread.md" ]] && completions+=("${dir:t}")
+    done
+    (( ${#completions} )) && compadd -a completions || _message "no threads at this level"
+    return
   fi
+
+  # Otherwise: hierarchical thread path completion
+  local current_path="$vault_dir/threads"
+  local i
+  for (( i=1; i < CURRENT; i++ )); do
+    current_path="$current_path/${words[$((i+1))]}"
+  done
+  [[ ! -d "$current_path" ]] && return 1
+  local -a completions
+  for dir in "$current_path"/*(N/); do
+    [[ -f "$dir/thread.md" ]] && completions+=("${dir:t}")
+  done
+  (( ${#completions} )) && compadd -a completions || _message "no threads at this level"
 }
 
-_arguments '1:thread:_lv_threads'
+_lv "$@"
