@@ -106,9 +106,10 @@
     "type": "command",
     "command": "/Users/akshat/.claude/statusline-command.sh"
   },
-  "autoUpdatesChannel": "latest",
-  "skipDangerousModePermissionPrompt": true,
   "enabledPlugins": {
     "swift-lsp@claude-plugins-official": true
-  }
+  },
+  "autoUpdatesChannel": "latest",
+  "skipDangerousModePermissionPrompt": true,
+  "effortLevel": "high"
 }
