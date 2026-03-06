@@ -1292,11 +1292,17 @@ fsdoc — Fetch Firestore documents and collections
 USAGE
   fsdoc <path>                        Fetch a single document or collection
   fsdoc <path> [options]              Fetch a collection with query options
+  fsdoc -g <collection-id> [options]  Query a collection group (all parents)
   fsdoc -q                            Interactive query builder
 
 PATH FORMAT
   Even segments → document     users/abc123
   Odd segments  → collection   users  or  users/abc123/orders
+
+COLLECTION GROUP (-g)
+  Queries ALL subcollections with the given ID across the entire database.
+  Only a single collection ID is needed (no parent path).
+  Results include _path showing each document's full path.
 
 QUERY OPTIONS (collection paths only)
   -l, --limit N                Limit to N documents (server-side)
@@ -1322,11 +1328,13 @@ EXAMPLES
   fsdoc users/abc123/orders -w status == completed
   fsdoc users/abc123/orders -w status == active -w total > 100 -s createdAt --desc -l 5
   fsdoc users/abc123/orders -w status in "active,pending,completed"
+  fsdoc -g orders
+  fsdoc -g orders -w status == active -s createdAt --desc -l 10
   fsdoc -q
 HELPEOF
 
     # --- Argument parsing ---
-    local path="" limit="" sort_field="" sort_dir="ASCENDING" interactive=0
+    local path="" limit="" sort_field="" sort_dir="ASCENDING" interactive=0 group_mode=0
     local -a where_clauses
 
     while [[ $# -gt 0 ]]; do
@@ -1351,6 +1359,9 @@ HELPEOF
                 ;;
             --desc)
                 sort_dir="DESCENDING"; shift
+                ;;
+            -g|--group)
+                group_mode=1; shift
                 ;;
             -w|--where)
                 [[ $# -lt 4 ]] && { echo "Error: --where requires FIELD OP VALUE (got $(($# - 1)) args)" >&2; return 1; }
@@ -1382,14 +1393,28 @@ HELPEOF
             [[ -z "$path" ]] && printf '  %sPath cannot be empty.%s\n' "$_yellow" "$_reset"
         done
 
+        # Ask if collection group query (unless already set via -g flag)
+        if (( ! group_mode )); then
+            local _iq_group
+            read "_iq_group?  ${_cyan}Collection group query?${_reset} ${_dim}(searches all subcollections with this name)${_reset} [y/N]: "
+            [[ "$_iq_group" =~ ^[Yy]$ ]] && group_mode=1
+        fi
+
         local _iq_parts=(${(s:/:)path})
-        if (( ${#_iq_parts} % 2 == 0 )); then
+        if (( group_mode )); then
+            if (( ${#_iq_parts} != 1 )); then
+                printf '\n  %sCollection group requires a single collection ID, not a path.%s\n' "$_yellow" "$_reset"
+                printf '%s╰───────────────────────────────────────────────────╯%s\n\n' "$_bold" "$_reset"
+                return 1
+            fi
+            printf '  %s→ Collection group: "%s" (all parents)%s\n\n' "$_green" "$path" "$_reset"
+        elif (( ${#_iq_parts} % 2 == 0 )); then
             printf '\n  %sDocument path detected. Use "fsdoc %s" directly.%s\n' "$_yellow" "$path" "$_reset"
             printf '%s╰───────────────────────────────────────────────────╯%s\n\n' "$_bold" "$_reset"
             return 1
+        else
+            printf '  %s→ Collection detected: "%s"%s\n\n' "$_green" "${_iq_parts[-1]}" "$_reset"
         fi
-
-        printf '  %s→ Collection detected: "%s"%s\n\n' "$_green" "${_iq_parts[-1]}" "$_reset"
 
         # Limit
         local _iq_limit
@@ -1433,6 +1458,7 @@ HELPEOF
 
         # Summary
         printf '\n  %s── Query Summary ──────────────────────────────────%s\n' "$_dim" "$_reset"
+        (( group_mode )) && printf '  %sMode:%s    collection group\n' "$_bold" "$_reset"
         printf '  %sPath:%s    %s\n' "$_bold" "$_reset" "$path"
         [[ -n "$limit" ]] && printf '  %sLimit:%s   %s\n' "$_bold" "$_reset" "$limit"
         if [[ -n "$sort_field" ]]; then
@@ -1472,7 +1498,17 @@ HELPEOF
     local has_query_flags=0
     [[ -n "$limit" || -n "$sort_field" || ${#where_clauses[@]} -gt 0 ]] && has_query_flags=1
 
-    if (( ${#parts} % 2 == 1 )); then
+    if (( group_mode )); then
+        if (( ${#parts} != 1 )); then
+            echo "Error: --group expects a single collection ID, not a path. Got '$path'" >&2
+            return 1
+        fi
+        mode="collection"
+        if (( ! has_query_flags && ! interactive )); then
+            read "reply?Collection group query on '$path' across entire database. Proceed? [Y/n] "
+            [[ "$reply" =~ ^[Nn]$ ]] && return 0
+        fi
+    elif (( ${#parts} % 2 == 1 )); then
         mode="collection"
         # If no query flags and not interactive, show Y/n prompt
         if (( ! has_query_flags && ! interactive )); then
@@ -1499,7 +1535,7 @@ HELPEOF
     local output
     output=$(GOOGLE_APPLICATION_CREDENTIALS="/Users/akshat/Documents/MyCodes/Stimuler/backend/main/firebase_credential.json" \
     /Users/akshat/Library/Caches/pypoetry/virtualenvs/backend-2C_Yrkd1-py3.11/bin/python - \
-    "$path" "$mode" "$limit" "$sort_field" "$sort_dir" "${where_clauses[@]}" <<'PYEOF'
+    "$path" "$mode" "$limit" "$sort_field" "$sort_dir" "$group_mode" "${where_clauses[@]}" <<'PYEOF'
 import sys, json
 
 def coerce_single(val):
@@ -1532,7 +1568,8 @@ mode = sys.argv[2]
 limit_str = sys.argv[3] if len(sys.argv) > 3 else ""
 sort_field = sys.argv[4] if len(sys.argv) > 4 else ""
 sort_dir = sys.argv[5] if len(sys.argv) > 5 else "ASCENDING"
-where_raw = sys.argv[6:]
+group_mode = sys.argv[6] if len(sys.argv) > 6 else "0"
+where_raw = sys.argv[7:]
 
 parts = path.split('/')
 where_clauses = []
@@ -1544,9 +1581,12 @@ try:
     db = firestore.Client()
     ref = db
     if mode == "collection":
-        for i in range(0, len(parts) - 1, 2):
-            ref = ref.collection(parts[i]).document(parts[i+1])
-        query = ref.collection(parts[-1])
+        if group_mode == "1":
+            query = db.collection_group(path)
+        else:
+            for i in range(0, len(parts) - 1, 2):
+                ref = ref.collection(parts[i]).document(parts[i+1])
+            query = ref.collection(parts[-1])
         for field, op, val in where_clauses:
             query = query.where(field, op, val)
         if sort_field:
@@ -1554,12 +1594,16 @@ try:
         if limit_str:
             query = query.limit(int(limit_str))
         docs = query.stream()
-        result = [{**doc.to_dict(), "_id": doc.id} for doc in docs]
+        if group_mode == "1":
+            result = [{**doc.to_dict(), "_id": doc.id, "_path": doc.reference.path} for doc in docs]
+        else:
+            result = [{**doc.to_dict(), "_id": doc.id} for doc in docs]
         if not result:
+            kind = "collection group" if group_mode == "1" else "collection"
             if where_clauses or limit_str or sort_field:
-                print(f"Error: No documents matched the query on '{path}'", file=sys.stderr)
+                print(f"Error: No documents matched the query on {kind} '{path}'", file=sys.stderr)
             else:
-                print(f"Error: No documents in collection '{path}'", file=sys.stderr)
+                print(f"Error: No documents in {kind} '{path}'", file=sys.stderr)
             sys.exit(1)
         print(json.dumps(result, default=str, ensure_ascii=False))
     else:
@@ -1580,12 +1624,18 @@ PYEOF
 ) || return 1
     local formatted=$(printf '%s\n' "$output" | /opt/homebrew/bin/jq .)
     printf '%s\n' "$formatted" | /usr/bin/pbcopy
-    printf '%s\n' "$formatted" | /opt/homebrew/bin/jq -C .
+    if [[ -t 1 ]]; then
+        printf '%s\n' "$formatted" | /opt/homebrew/bin/jq -C .
+    else
+        printf '%s\n' "$formatted"
+    fi
 
     # Show equivalent CLI command after interactive query
     if (( interactive )); then
         local _dim=$'\033[2m' _bold=$'\033[1m' _reset=$'\033[0m'
-        local _cmd="fsdoc $path"
+        local _cmd="fsdoc"
+        (( group_mode )) && _cmd+=" -g"
+        _cmd+=" $path"
         for _wc in "${where_clauses[@]}"; do
             local _f="${_wc%%|*}" _rest="${_wc#*|}" _o _v
             _o="${_rest%%|*}"; _v="${_rest#*|}"
