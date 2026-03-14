@@ -26,7 +26,7 @@ For a NEW session (Phase 1):
 PROMPT_FILE=$(mktemp) && OUTPUT_FILE=$(mktemp) && JSONL_FILE=$(mktemp) && cat > "$PROMPT_FILE" <<'__CODEX_PLAN_REVIEW_EOF__'
 <YOUR PROMPT HERE>
 __CODEX_PLAN_REVIEW_EOF__
-cat "$PROMPT_FILE" | codex exec --model gpt-5.2 -c model_reasoning_effort='"xhigh"' --sandbox read-only --skip-git-repo-check --json - 3>&1 1>"$JSONL_FILE" 2>&3; EC=$?; echo "EXIT_CODE=$EC"; if [ $EC -ne 0 ]; then echo "CODEX_FAILED=true"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"; exit $EC; fi; jq -rs '[.[] | select(.item.type == "agent_message") | .item.text] | last // empty' "$JSONL_FILE" > "$OUTPUT_FILE"; echo "SESSION_ID=$(jq -r 'select(.type == "thread.started") | .thread_id' "$JSONL_FILE")"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"
+cat "$PROMPT_FILE" | codex exec --model gpt-5.4 -c model_reasoning_effort='"xhigh"' --sandbox read-only --skip-git-repo-check --json - 3>&1 1>"$JSONL_FILE" 2>&3; EC=$?; echo "EXIT_CODE=$EC"; if [ $EC -ne 0 ]; then echo "CODEX_FAILED=true"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"; exit $EC; fi; jq -rs '[.[] | select(.item.type == "agent_message") | .item.text] | last // empty' "$JSONL_FILE" > "$OUTPUT_FILE"; echo "SESSION_ID=$(jq -r 'select(.type == "thread.started") | .thread_id' "$JSONL_FILE")"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"
 ```
 
 **How the fd-swap works**: `3>&1 1>"$JSONL_FILE" 2>&3` sends JSONL stdout to the file while stderr flows to the Bash tool output, so error messages are visible for diagnosis.
@@ -46,7 +46,7 @@ For RESUMING an existing session (Phases 2, 3, 5 — uses explicit session ID):
 PROMPT_FILE=$(mktemp) && OUTPUT_FILE=$(mktemp) && JSONL_FILE=$(mktemp) && cat > "$PROMPT_FILE" <<'__CODEX_PLAN_REVIEW_EOF__'
 <YOUR PROMPT HERE>
 __CODEX_PLAN_REVIEW_EOF__
-cat "$PROMPT_FILE" | codex exec resume <SESSION_ID> --model gpt-5.2 -c model_reasoning_effort='"xhigh"' --skip-git-repo-check --json - 3>&1 1>"$JSONL_FILE" 2>&3; EC=$?; echo "EXIT_CODE=$EC"; if [ $EC -ne 0 ]; then echo "CODEX_FAILED=true"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"; exit $EC; fi; jq -rs '[.[] | select(.item.type == "agent_message") | .item.text] | last // empty' "$JSONL_FILE" > "$OUTPUT_FILE"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"
+cat "$PROMPT_FILE" | codex exec resume <SESSION_ID> --model gpt-5.4 -c model_reasoning_effort='"xhigh"' --skip-git-repo-check --json - 3>&1 1>"$JSONL_FILE" 2>&3; EC=$?; echo "EXIT_CODE=$EC"; if [ $EC -ne 0 ]; then echo "CODEX_FAILED=true"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"; exit $EC; fi; jq -rs '[.[] | select(.item.type == "agent_message") | .item.text] | last // empty' "$JSONL_FILE" > "$OUTPUT_FILE"; echo "OUTPUT_FILE=$OUTPUT_FILE"; echo "JSONL_FILE=$JSONL_FILE"; rm -f "$PROMPT_FILE"
 ```
 
 After the command completes:
