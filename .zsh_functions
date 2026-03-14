@@ -548,37 +548,92 @@ for h in data:
     fi
 }
 
+_gwa_clone_session() {
+	local session_id="$1"
+	local src_worktree="$2"
+	local dst_worktree="$3"
+	local base="$HOME/.claude/projects"
+
+	local src_encoded=$(echo "$src_worktree" | tr '/' '-')
+	local dst_encoded=$(echo "$dst_worktree" | tr '/' '-')
+
+	local src="$base/$src_encoded"
+	local dst="$base/$dst_encoded"
+
+	if [[ ! -f "$src/$session_id.jsonl" ]]; then
+		echo "  ⚠ Session $session_id not found in $src"
+		return 1
+	fi
+
+	mkdir -p "$dst"
+
+	# Copy session JSONL (APFS COW on macOS)
+	if [[ "$(uname -s)" == "Darwin" ]]; then
+		cp -ac "$src/$session_id.jsonl" "$dst/" 2>/dev/null || \
+			cp "$src/$session_id.jsonl" "$dst/"
+	else
+		cp "$src/$session_id.jsonl" "$dst/"
+	fi
+
+	# Copy session directory (subagents, tool-results) if it exists
+	if [[ -d "$src/$session_id" ]]; then
+		if [[ "$(uname -s)" == "Darwin" ]]; then
+			cp -rac "$src/$session_id" "$dst/" 2>/dev/null || \
+				cp -r "$src/$session_id" "$dst/"
+		else
+			cp -r "$src/$session_id" "$dst/"
+		fi
+	fi
+
+	echo "  ✓ Cloned Claude session $session_id"
+}
+
 gwa () {
-	# Check for --force-copy flag
 	local force_copy=false
 	local branch=""
+	local session_id=""
 
-	if [[ $# -eq 0 ]]
-	then
+	if [[ $# -eq 0 ]]; then
 		echo "Error: Branch name required"
-		echo "Usage: gwa <branch_name> [--force-copy]"
+		echo "Usage: gwa <branch_name> [--force-copy] [--session <id>]"
 		return 1
-	elif [[ $# -eq 1 ]]
-	then
-		branch="$1"
-	elif [[ $# -eq 2 ]]
-	then
-		if [[ "$1" == "--force-copy" ]]
-		then
-			branch="$2"
-			force_copy=true
-		elif [[ "$2" == "--force-copy" ]]
-		then
-			branch="$1"
-			force_copy=true
-		else
-			echo "Error: Invalid arguments"
-			echo "Usage: gwa <branch_name> [--force-copy]"
-			return 1
-		fi
-	else
-		echo "Error: Too many arguments"
-		echo "Usage: gwa <branch_name> [--force-copy]"
+	fi
+
+	while [[ $# -gt 0 ]]; do
+		case "$1" in
+			--force-copy)
+				force_copy=true
+				shift
+				;;
+			--session)
+				if [[ -z "$2" || "$2" == --* ]]; then
+					echo "Error: --session requires a session ID"
+					echo "Usage: gwa <branch_name> [--force-copy] [--session <id>]"
+					return 1
+				fi
+				session_id="$2"
+				shift 2
+				;;
+			--*)
+				echo "Error: Unknown option: $1"
+				echo "Usage: gwa <branch_name> [--force-copy] [--session <id>]"
+				return 1
+				;;
+			*)
+				if [[ -n "$branch" ]]; then
+					echo "Error: Unexpected argument: $1"
+					echo "Usage: gwa <branch_name> [--force-copy] [--session <id>]"
+					return 1
+				fi
+				branch="$1"
+				shift
+				;;
+		esac
+	done
+
+	if [[ -z "$branch" ]]; then
+		echo "Error: Branch name required"
+		echo "Usage: gwa <branch_name> [--force-copy] [--session <id>]"
 		return 1
 	fi
 
@@ -603,6 +658,16 @@ gwa () {
 		echo "Error: Could not determine current branch or commit"
 		return 1
 	fi
+
+	# Validate session ID early
+	if [[ -n "$session_id" ]]; then
+		local src_encoded=$(echo "$repo_root" | tr '/' '-')
+		local src_session_dir="$HOME/.claude/projects/$src_encoded"
+		if [[ ! -f "$src_session_dir/$session_id.jsonl" ]]; then
+			echo "Error: Session '$session_id' not found in $src_session_dir"
+			return 1
+		fi
+	fi
 	local worktree_base=""
 	if git worktree list | grep -q " (bare)$"
 	then
@@ -623,6 +688,31 @@ gwa () {
 			builtin cd "$new_worktree_path"
 			echo "→ Switched to: $new_worktree_path"
 		fi
+
+		# Clone session if requested (interactive for existing worktrees)
+		if [[ -n "$session_id" ]]; then
+			local dst_encoded=$(echo "$new_worktree_path" | tr '/' '-')
+			local dst_session_dir="$HOME/.claude/projects/$dst_encoded"
+
+			if [[ -f "$dst_session_dir/$session_id.jsonl" ]]; then
+				echo -n "→ Session already exists at destination. Overwrite? [y/N] "
+				read -r answer
+				if [[ "$answer" =~ ^[Yy]$ ]]; then
+					_gwa_clone_session "$session_id" "$repo_root" "$new_worktree_path"
+				else
+					echo "  → Skipped session clone"
+				fi
+			else
+				echo -n "→ Clone session to this worktree? [Y/n] "
+				read -r answer
+				if [[ ! "$answer" =~ ^[Nn]$ ]]; then
+					_gwa_clone_session "$session_id" "$repo_root" "$new_worktree_path"
+				else
+					echo "  → Skipped session clone"
+				fi
+			fi
+		fi
+
 		(
 			git fetch origin &> /dev/null &
 		)
@@ -690,26 +780,13 @@ gwa () {
 
 	# Create the worktree
 	echo -n "→ Creating worktree... "
-	if git worktree add "$new_worktree_path" -b "$branch" "$base_commit" --force &> /dev/null
+	if git worktree add "$new_worktree_path" -B "$branch" "$base_commit" --force &> /dev/null
 	then
 		echo "done"
 	else
-		# Try alternative approach if branch already exists
-		local temp_branch="tmp-$$-$RANDOM"
-		if git worktree add "$new_worktree_path" -b "$temp_branch" "$base_commit" &> /dev/null
-		then
-			(
-				cd "$new_worktree_path"
-				git branch -f "$branch" "$base_commit" &> /dev/null
-				git checkout "$branch" &> /dev/null
-				git branch -D "$temp_branch" &> /dev/null
-			)
-			echo "done"
-		else
-			echo "failed"
-			echo "Error: Could not create worktree"
-			return 1
-		fi
+		echo "failed"
+		echo "Error: Could not create worktree"
+		return 1
 	fi
 
 	# Copy the working state if needed (WITHOUT MODIFYING SOURCE)
@@ -784,6 +861,11 @@ gwa () {
 		fi
 	fi
 
+	# Clone Claude Code session if requested
+	if [[ -n "$session_id" ]]; then
+		_gwa_clone_session "$session_id" "$repo_root" "$new_worktree_path"
+	fi
+
 	# Navigate to the target directory
 	local target_dir="$new_worktree_path$relative_path"
 	if [[ ! -d "$target_dir" ]]
@@ -806,6 +888,9 @@ gwa () {
 	if [[ "$relative_path" != "" ]]
 	then
 		echo "   Current: $(pwd)"
+	fi
+	if [[ -n "$session_id" ]]; then
+		echo "   Session: $session_id (cloned)"
 	fi
 
 	# Show working tree status if there are changes
@@ -837,7 +922,7 @@ gwd() {
         return 1
     fi
     
-    local branch_name=$(basename $(pwd))
+    local branch_name=$(basename "$(pwd)")
     
     # Check for modified files
     if ! git diff-index --quiet HEAD --
@@ -1312,7 +1397,8 @@ QUERY OPTIONS (collection paths only)
   -w, --where FIELD OP VALUE   Filter documents (repeatable, conditions are ANDed)
 
 SUPPORTED OPERATORS FOR --where
-  ==   !=   <   >   <=   >=   in   not-in   array_contains   array_contains_any
+  eq (==)   ne (!=)   lt (<)   gt (>)   le (<=)   ge (>=)
+  in   not-in   array_contains   array_contains_any
 
 VALUE AUTO-TYPING FOR --where
   Numbers (42, 3.14)       → numeric
@@ -1325,11 +1411,11 @@ EXAMPLES
   fsdoc users/abc123/orders
   fsdoc users/abc123/orders --limit 10
   fsdoc users/abc123/orders -s createdAt --desc -l 10
-  fsdoc users/abc123/orders -w status == completed
-  fsdoc users/abc123/orders -w status == active -w total > 100 -s createdAt --desc -l 5
+  fsdoc users/abc123/orders -w status eq completed
+  fsdoc users/abc123/orders -w status eq active -w total gt 100 -s createdAt --desc -l 5
   fsdoc users/abc123/orders -w status in "active,pending,completed"
   fsdoc -g orders
-  fsdoc -g orders -w status == active -s createdAt --desc -l 10
+  fsdoc -g orders -w status eq active -s createdAt --desc -l 10
   fsdoc -q
 HELPEOF
 
@@ -1365,7 +1451,13 @@ HELPEOF
                 ;;
             -w|--where)
                 [[ $# -lt 4 ]] && { echo "Error: --where requires FIELD OP VALUE (got $(($# - 1)) args)" >&2; return 1; }
-                where_clauses+=("${2}|${3}|${4}")
+                local _op="$3"
+                case "$_op" in
+                    eq) _op="==" ;; ne) _op="!=" ;;
+                    lt) _op="<"  ;; gt) _op=">"  ;;
+                    le) _op="<=" ;; ge) _op=">=" ;;
+                esac
+                where_clauses+=("${2}|${_op}|${4}")
                 shift 4
                 ;;
             -*)
@@ -1446,9 +1538,14 @@ HELPEOF
         while [[ "$_iq_add_filter" =~ ^[Yy]$ ]]; do
             local _iq_field _iq_op _iq_val
             read "_iq_field?    ${_cyan}Field${_reset}: "
-            read "_iq_op?    ${_cyan}Operator${_reset} ${_dim}(==, !=, <, >, <=, >=, in, not-in)${_reset}: "
+            read "_iq_op?    ${_cyan}Operator${_reset} ${_dim}(eq, ne, lt, gt, le, ge, in, not-in)${_reset}: "
             read "_iq_val?    ${_cyan}Value${_reset}: "
             if [[ -n "$_iq_field" && -n "$_iq_op" && -n "$_iq_val" ]]; then
+                case "$_iq_op" in
+                    eq) _iq_op="==" ;; ne) _iq_op="!=" ;;
+                    lt) _iq_op="<"  ;; gt) _iq_op=">"  ;;
+                    le) _iq_op="<=" ;; ge) _iq_op=">=" ;;
+                esac
                 where_clauses+=("${_iq_field}|${_iq_op}|${_iq_val}")
             else
                 printf '    %sIncomplete filter, skipping.%s\n' "$_yellow" "$_reset"
@@ -1560,6 +1657,7 @@ def coerce_value(val, op):
 
 try:
     from google.cloud import firestore
+    from google.cloud.firestore_v1.base_query import FieldFilter
 except ImportError:
     print("Error: google-cloud-firestore not installed", file=sys.stderr); sys.exit(1)
 
@@ -1588,7 +1686,7 @@ try:
                 ref = ref.collection(parts[i]).document(parts[i+1])
             query = ref.collection(parts[-1])
         for field, op, val in where_clauses:
-            query = query.where(field, op, val)
+            query = query.where(filter=FieldFilter(field, op, val))
         if sort_field:
             query = query.order_by(sort_field, direction=sort_dir)
         if limit_str:
@@ -1639,6 +1737,12 @@ PYEOF
         for _wc in "${where_clauses[@]}"; do
             local _f="${_wc%%|*}" _rest="${_wc#*|}" _o _v
             _o="${_rest%%|*}"; _v="${_rest#*|}"
+            # Show named aliases in equivalent command
+            case "$_o" in
+                "==") _o="eq" ;; "!=") _o="ne" ;;
+                "<")  _o="lt" ;; ">")  _o="gt" ;;
+                "<=") _o="le" ;; ">=") _o="ge" ;;
+            esac
             # Quote value if it contains spaces or commas
             if [[ "$_v" == *[[:space:],]* ]]; then
                 _cmd+=" -w $_f $_o \"$_v\""
