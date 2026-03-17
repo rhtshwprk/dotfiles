@@ -2593,3 +2593,15 @@ bko() {
     c "$base"
   fi
 }
+
+# Backend-2 worktrees - quick navigation
+# Usage: b2            -> go to backend-2 directory
+#        b2 <worktree> -> go to specific worktree (supports tab completion)
+b2() {
+  local base="$HOME/Documents/MyCodes/Stimuler/backend-2"
+  if [[ -n "$1" ]]; then
+    c "$base/$1"
+  else
+    c "$base"
+  fi
+}
