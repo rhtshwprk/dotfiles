@@ -1295,59 +1295,39 @@ al() {
         fi
     }
     
-    # Get alarm history data
-    alarm_data=$(aws cloudwatch describe-alarm-history \
-      --history-item-type StateUpdate \
-      --start-date "$(date -u -v-3H '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '3 hours ago' '+%Y-%m-%dT%H:%M:%SZ')" \
-      --end-date "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" \
-      --max-items 1000 \
-      --query 'reverse(sort_by(AlarmHistoryItems[?starts_with(AlarmName, `TargetTracking`) == `false`], &Timestamp))[].{AlarmName:AlarmName, State:HistorySummary, TriggeredAt:Timestamp}' \
+    # Get current state of all alarms (excludes auto-scaling TargetTracking alarms)
+    alarm_data=$(aws cloudwatch describe-alarms \
+      --query 'MetricAlarms[?starts_with(AlarmName, `TargetTracking`) == `false`].{AlarmName:AlarmName, State:StateValue, UpdatedAt:StateUpdatedTimestamp}' \
       --output json)
-    
+
     # Print header
-    printf "${BOLD}%-40s %-35s %-15s${NC}\n" "ALARM NAME" "STATE" "TRIGGERED"
-    printf "%-40s %-35s %-15s\n" "$(printf '%.0s-' {1..40})" "$(printf '%.0s-' {1..35})" "$(printf '%.0s-' {1..15})"
-    
-    # Process each alarm
-    echo "$alarm_data" | jq -r '.[] | @json' | while read -r line; do
+    printf "${BOLD}%-40s %-20s %-15s${NC}\n" "ALARM NAME" "STATE" "SINCE"
+    printf "%-40s %-20s %-15s\n" "$(printf '%.0s-' {1..40})" "$(printf '%.0s-' {1..20})" "$(printf '%.0s-' {1..15})"
+
+    # Process each alarm — sort ALARM first, then INSUFFICIENT_DATA, then OK
+    echo "$alarm_data" | jq -r 'sort_by(if .State == "ALARM" then "0" elif .State == "INSUFFICIENT_DATA" then "1" else "2" end, .AlarmName)[] | @json' | while read -r line; do
         alarm_name=$(echo "$line" | jq -r '.AlarmName')
         state=$(echo "$line" | jq -r '.State')
-        timestamp=$(echo "$line" | jq -r '.TriggeredAt')
-        
+        timestamp=$(echo "$line" | jq -r '.UpdatedAt')
+
         # Calculate relative time
         rel_time=$(relative_time "$timestamp")
-        
-        # Extract the current state from the state transition message
-        # Format is "Alarm updated from X to Y"
-        if [[ "$state" =~ "to ALARM" ]]; then
+
+        # Color based on current state
+        if [[ "$state" == "ALARM" ]]; then
             color="$RED"
-            state_display="→ ALARM"
-        elif [[ "$state" =~ "to OK" ]]; then
+        elif [[ "$state" == "OK" ]]; then
             color="$GREEN"
-            state_display="→ OK"
-        elif [[ "$state" =~ "to INSUFFICIENT_DATA" ]]; then
+        elif [[ "$state" == "INSUFFICIENT_DATA" ]]; then
             color="$GRAY"
-            state_display="→ INSUFFICIENT_DATA"
-        elif [[ "$state" =~ "from ALARM" ]]; then
-            if [[ "$state" =~ "to OK" ]]; then
-                color="$GREEN"
-                state_display="ALARM → OK"
-            else
-                color="$YELLOW"
-                state_display="$state"
-            fi
         else
             color="$NC"
-            state_display="$state"
         fi
-        
-        # Full state description for hover info
-        full_state=$(echo "$state" | sed 's/Alarm updated from //')
-        
+
         # Print the row with appropriate colors
-        printf "${color}%-40s %-35s %-15s${NC}\n" \
+        printf "${color}%-40s %-20s %-15s${NC}\n" \
             "$(echo "$alarm_name" | cut -c1-40)" \
-            "$full_state" \
+            "$state" \
             "$rel_time"
     done
 }
@@ -2546,62 +2526,84 @@ with open('$thread_file', 'w') as f:
   fi
 }
 
-# Flutter app worktrees - quick navigation
-# Usage: fl            -> go to flutter-app directory
-#        fl <worktree> -> go to specific worktree (supports tab completion)
-fl() {
-  local base="$HOME/Documents/MyCodes/Stimuler/flutter-app"
-  if [[ -n "$1" ]]; then
-    c "$base/$1"
-  else
-    c "$base"
+# --- Worktree navigation shortcuts ---
+# Config: ~/.zsh_worktrees  |  Manage: mkwt, rmwt, lswt
+
+_load_worktree_shortcuts() {
+  local config="$HOME/.zsh_worktrees"
+  [[ ! -f "$config" ]] && return
+
+  local name dir nav_cmd
+  while IFS=: read -r name dir nav_cmd; do
+    [[ -z "$name" || "$name" = \#* ]] && continue
+    nav_cmd="${nav_cmd:-c}"
+
+    functions[$name]="
+      if [[ -n \"\$1\" ]]; then
+        $nav_cmd \"$dir/\$1\"
+      else
+        $nav_cmd \"$dir\"
+      fi
+    "
+
+    functions[_$name]="
+      local -a dirs
+      if [[ -d \"$dir\" ]]; then
+        dirs=(\${(f)\"\$(ls -1d \"$dir\"/*/ 2>/dev/null | xargs -n1 basename 2>/dev/null)\"})
+      fi
+      (( \${#dirs} > 0 )) && _describe 'worktree' dirs
+    "
+    compdef _$name $name
+  done < "$config"
+}
+_load_worktree_shortcuts
+
+mkwt() {
+  if [[ -z "$1" || -z "$2" ]]; then
+    echo "Usage: mkwt <name> <path>"
+    return 1
   fi
+  local name="$1" dir="${2/#\~/$HOME}"
+  dir="${dir:a}"
+  [[ ! -d "$dir" ]] && echo "Directory not found: $dir" && return 1
+
+  local config="$HOME/.zsh_worktrees"
+  if grep -q "^${name}:" "$config" 2>/dev/null; then
+    echo "'$name' already exists. Remove first: rmwt $name"
+    return 1
+  fi
+
+  echo "${name}:${dir}" >> "$config"
+  _load_worktree_shortcuts
+  echo "Created: $name -> $dir"
 }
 
-# Backend API worktrees - quick navigation
-# Usage: bk            -> go to backend-api directory
-#        bk <worktree> -> go to specific worktree (supports tab completion)
-bk() {
-  local base="$HOME/Documents/MyCodes/Stimuler/backend-api"
-  if [[ -n "$1" ]]; then
-    c "$base/$1"
-  else
-    c "$base"
+rmwt() {
+  if [[ -z "$1" ]]; then
+    echo "Usage: rmwt <name>"
+    return 1
   fi
+  local name="$1"
+  local config="$HOME/.zsh_worktrees"
+
+  if ! grep -q "^${name}:" "$config" 2>/dev/null; then
+    echo "Shortcut '$name' not found"
+    return 1
+  fi
+
+  sed -i '' "/^${name}:/d" "$config"
+  unfunction "$name" 2>/dev/null
+  unfunction "_$name" 2>/dev/null
+  echo "Removed: $name"
 }
 
-# Paywall system worktrees - quick navigation
-# Usage: pms            -> go to paywall-system directory
-#        pms <worktree> -> go to specific worktree (supports tab completion)
-pms() {
-  local base="$HOME/Documents/MyCodes/Stimuler/paywall-system"
-  if [[ -n "$1" ]]; then
-    cd "$base/$1"
-  else
-    cd "$base"
-  fi
-}
+lswt() {
+  local config="$HOME/.zsh_worktrees"
+  [[ ! -f "$config" ]] && echo "No shortcuts configured." && return
 
-# Backend (old) worktrees - quick navigation
-# Usage: bko            -> go to backend directory
-#        bko <worktree> -> go to specific worktree (supports tab completion)
-bko() {
-  local base="$HOME/Documents/MyCodes/Stimuler/backend"
-  if [[ -n "$1" ]]; then
-    c "$base/$1"
-  else
-    c "$base"
-  fi
-}
-
-# Backend-2 worktrees - quick navigation
-# Usage: b2            -> go to backend-2 directory
-#        b2 <worktree> -> go to specific worktree (supports tab completion)
-b2() {
-  local base="$HOME/Documents/MyCodes/Stimuler/backend-2"
-  if [[ -n "$1" ]]; then
-    c "$base/$1"
-  else
-    c "$base"
-  fi
+  local name dir nav_cmd
+  while IFS=: read -r name dir nav_cmd; do
+    [[ -z "$name" || "$name" = \#* ]] && continue
+    printf "  %-8s -> %s\n" "$name" "$dir"
+  done < "$config"
 }
