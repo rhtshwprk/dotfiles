@@ -1,12 +1,8 @@
-alias notes="c $HOME/Documents/MyCodes/Stimuler/notion"
-alias res="c $HOME/Documents/Resources"
-alias sl="c $HOME/Documents/MyCodes/Stimuler"
+alias sl="c $HOME/stimuler"
 alias doc="c $HOME/Documents"
-# fl is now a function in ~/.zsh_functions with autocomplete
+# fl is now a function in ~/.zsh_functions with autocomplete (~/stimuler/flutter-app)
 alias dow="c $HOME/Downloads"
-# bk is now a function in ~/.zsh_functions with autocomplete
-# bko is now a function in ~/.zsh_functions with autocomplete
-alias mc="c $HOME/Documents/MyCodes"
+# bk is now a function in ~/.zsh_functions with autocomplete (~/stimuler/backend-api)
 alias ..='c ..'
 
 alias zshrc='vim ~/.zshrc; exec zsh'
@@ -18,8 +14,6 @@ alias pubip="curl icanhazip.com 2>/dev/null | tr -d '\n' | tee >(pbcopy) && echo
 
 alias flutter='fvm flutter'
 alias dart='fvm dart'
-
-alias brew='env PATH="${PATH//$(pyenv root)\/shims:/}" brew'
 
 # alias ls='lsd'
 alias la='ls -ad .*'
@@ -37,9 +31,6 @@ alias gci='gcloud compute instances'
 alias gstart='gcloud compute instances start'
 alias gstop='gcloud compute instances stop --async'
 
-alias ec2ls="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $HOME/Documents/MyCodes/personal_scripts/python/ec2_list.py"
-alias vpc_search="$HOME/Documents/MyCodes/personal_scripts/python/.venv/bin/python3 $HOME/Documents/MyCodes/personal_scripts/python/vpc-services-checker.py"
-
 alias cld='claude --dangerously-skip-permissions'
 alias cdx='codex --dangerously-bypass-approvals-and-sandbox'
 
@@ -47,14 +38,6 @@ alias gl='git log'
 alias gt='git status'
 alias gf='git fetch'
 
-alias lf='cd $HOME/Documents/MyCodes/Stimuler/local_files'
-
-# pms is now a function in ~/.zsh_functions with autocomplete
-
 alias glow='glow -w0'
 
-# lv is now a function in ~/.zsh_functions with autocomplete
-alias lvc='cd $HOME/Documents/MyCodes/Stimuler/tmp/personal-learning-vault && claude --dangerously-skip-permissions -c'
-
 alias pwd='pwd | tr -d "\n" | pbcopy'
-

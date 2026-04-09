@@ -87,23 +87,23 @@ plugins=(
 	zsh-syntax-highlighting
 	history-substring-search
 	colored-man-pages
-	poetry
+	# poetry
 	git
 	node
 	docker
 	docker-compose
 	# docker-machine
 	# adb
-	chruby
+	# chruby
 	colorize
 	flutter
-	gcloud
+	# gcloud
 	git-lfs
-	kubectl
-	nvm
+	# kubectl
+	# nvm
 	npm
-	poetry
-	python
+	# poetry
+	# python
 	rsync
 	zsh-navigation-tools
 )
@@ -150,26 +150,39 @@ if [ -f ~/.zsh_aliases ]; then
     . ~/.zsh_aliases
 fi
 
-export PYENV_ROOT="$HOME/.pyenv"
-command -v pyenv >/dev/null || export PATH="$PYENV_ROOT/bin:$PATH"
-eval "$(pyenv init -)"
+# ----- Rohit-specific environment ---------------------------------------------
+export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+export PATH="$HOME/fvm/bin:$PATH"
+export PATH="$HOME/.local/bin:$PATH"
+eval "$(/opt/homebrew/bin/brew shellenv zsh)"
+export PATH="$PATH:$HOME/.pub-cache/bin"
+command -v rbenv >/dev/null && eval "$(rbenv init -)"
+# ------------------------------------------------------------------------------
+
+# pyenv (commented out — install with `brew install pyenv` to enable)
+# export PYENV_ROOT="$HOME/.pyenv"
+# command -v pyenv >/dev/null || export PATH="$PYENV_ROOT/bin:$PATH"
+# eval "$(pyenv init -)"
 
 # The next line updates PATH for the Google Cloud SDK.
-if [ -f '/Users/akshat/Downloads/google-cloud-sdk/path.zsh.inc' ]; then . '/Users/akshat/Downloads/google-cloud-sdk/path.zsh.inc'; fi
+# if [ -f '/Users/rohit/Downloads/google-cloud-sdk/path.zsh.inc' ]; then . '/Users/rohit/Downloads/google-cloud-sdk/path.zsh.inc'; fi
 
 # The next line enables shell command completion for gcloud.
-if [ -f '/Users/akshat/Downloads/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/akshat/Downloads/google-cloud-sdk/completion.zsh.inc'; fi
+# if [ -f '/Users/rohit/Downloads/google-cloud-sdk/completion.zsh.inc' ]; then . '/Users/rohit/Downloads/google-cloud-sdk/completion.zsh.inc'; fi
 
-export PATH="/Users/akshat/fvm/default/bin:/Users/akshat/Library/Android/sdk/cmdline-tools/latest/bin:/Users/akshat/.local/bin:/Users/akshat/Library/Android/sdk/platform-tools:/Users/akshat/Library/Android/sdk/tools:$PATH"
+# Android SDK (commented — uncomment when installed)
+# export PATH="$HOME/Library/Android/sdk/cmdline-tools/latest/bin:$HOME/Library/Android/sdk/platform-tools:$HOME/Library/Android/sdk/tools:$PATH"
 
 alias manpath=false
-export NVM_DIR="$HOME/.nvm"
-[ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"  # This loads nvm
-[ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"  # This loads nvm bash_completion
 
-source /opt/homebrew/opt/chruby/share/chruby/chruby.sh
-source /opt/homebrew/opt/chruby/share/chruby/auto.sh
-chruby ruby-3.4.2
+# nvm (commented out — install with `brew install nvm` to enable)
+# export NVM_DIR="$HOME/.nvm"
+# [ -s "$NVM_DIR/nvm.sh" ] && \. "$NVM_DIR/nvm.sh"
+# [ -s "$NVM_DIR/bash_completion" ] && \. "$NVM_DIR/bash_completion"
+
+# chruby (commented out — install with `brew install chruby` to enable)
+# source /opt/homebrew/opt/chruby/share/chruby/chruby.sh
+# source /opt/homebrew/opt/chruby/share/chruby/auto.sh
 
 HISTSIZE=999999999
 SAVEHIST=$HISTSIZE
@@ -178,23 +191,22 @@ setopt INC_APPEND_HISTORY        # Write to the history file immediately, not wh
 setopt SHARE_HISTORY             # Share history between all sessions.
 setopt HIST_IGNORE_DUPS          # Don't record an entry that was just recorded again.
 
-complete -C '/usr/local/bin/aws_completer' aws
+# AWS completer (commented — uncomment if aws CLI is installed)
+# complete -C '/usr/local/bin/aws_completer' aws
 
 ## [Completion]
 ## Completion scripts setup. Remove the following line to uninstall
-# [[ -f /Users/akshat/.dart-cli-completion/zsh-config.zsh ]] && . /Users/akshat/.dart-cli-completion/zsh-config.zsh || true
+# [[ -f /Users/rohit/.dart-cli-completion/zsh-config.zsh ]] && . /Users/rohit/.dart-cli-completion/zsh-config.zsh || true
 ## [/Completion]
-
-# export PATH="$HOME/.pub-cache/bin:$PATH"
 
 # export LC_ALL=en_US.UTF-8
 # export LANG=en_US.UTF-8
 
 # eval "$(conda "shell.$(basename "${SHELL}")" hook)"
 
-#THIS MUST BE AT THE END OF THE FILE FOR SDKMAN TO WORK!!!
-export SDKMAN_DIR="$HOME/.sdkman"
-[[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"
+# SDKMAN (commented — install from sdkman.io to enable)
+# export SDKMAN_DIR="$HOME/.sdkman"
+# [[ -s "$HOME/.sdkman/bin/sdkman-init.sh" ]] && source "$HOME/.sdkman/bin/sdkman-init.sh"
 
 # >>> conda initialize >>>
 # !! Contents within this block are managed by 'conda init' !!
@@ -211,34 +223,34 @@ export SDKMAN_DIR="$HOME/.sdkman"
 # unset __conda_setup
 # <<< conda initialize <<<
 
-export PATH="$HOME/.cargo/bin:$HOME/.pub-cache/bin:$PATH"
+# cargo (commented — install rust from rustup.rs to enable)
+# export PATH="$HOME/.cargo/bin:$PATH"
 
-# ZVM
-export ZVM_INSTALL="$HOME/.zvm/self"
-export PATH="$PATH:$HOME/.zvm/bin"
-export PATH="$PATH:$ZVM_INSTALL"
+# ZVM — Zig Version Manager (commented out)
+# export ZVM_INSTALL="$HOME/.zvm/self"
+# export PATH="$PATH:$HOME/.zvm/bin"
+# export PATH="$PATH:$ZVM_INSTALL"
+
 export TERM=xterm-256color
 
 # To customize prompt, run `p10k configure` or edit ~/.p10k.zsh.
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
-# bunv
-export PATH="$PATH:$HOME/.bunv/bin"
-
-
-# bun completions
-[ -s "/Users/akshat/.bunv/versions/1.2.19/_bun" ] && source "/Users/akshat/.bunv/versions/1.2.19/_bun"
+# bun
+export BUN_INSTALL="$HOME/.bun"
+export PATH="$BUN_INSTALL/bin:$PATH"
+[ -s "$HOME/.bun/_bun" ] && source "$HOME/.bun/_bun"
 
 # custom binaries in HOME
 export PATH="$PATH:$HOME/bin"
 
-export PATH="/Applications/Postgres.app/Contents/Versions/latest/bin:$PATH"
-export PGUSER=postgres
-export PGDATABASE=postgres
+# Postgres.app (commented — install Postgres.app to enable)
+# export PATH="/Applications/Postgres.app/Contents/Versions/latest/bin:$PATH"
+# export PGUSER=postgres
+# export PGDATABASE=postgres
 
-export PATH="/opt/homebrew/opt/curl/bin:$PATH"
-
-export LDFLAGS="-L/opt/homebrew/opt/curl/lib"
-export CPPFLAGS="-I/opt/homebrew/opt/curl/include"
-export PKG_CONFIG_PATH="/opt/homebrew/opt/curl/lib/pkgconfig"
-
+# brew curl (commented — install with `brew install curl` if you need newer curl)
+# export PATH="/opt/homebrew/opt/curl/bin:$PATH"
+# export LDFLAGS="-L/opt/homebrew/opt/curl/lib"
+# export CPPFLAGS="-I/opt/homebrew/opt/curl/include"
+# export PKG_CONFIG_PATH="/opt/homebrew/opt/curl/lib/pkgconfig"

@@ -945,7 +945,7 @@ gwd() {
     echo "Removed worktree for branch $branch_name"
 }
 
-export JOURNAL_DIR="/Users/akshat/Documents/MyCodes/Stimuler/notion/journal"
+export JOURNAL_DIR="$HOME/journal"
 
 jl() {
     if [[ ! -d "$JOURNAL_DIR" ]]; then
@@ -2607,3 +2607,69 @@ lswt() {
     printf "  %-8s -> %s\n" "$name" "$dir"
   done < "$config"
 }
+
+# ----- cheat: print custom commands cheatsheet --------------------------------
+cheat() {
+    local C_HEAD=$'\e[1;36m'    # bold cyan
+    local C_CMD=$'\e[33m'        # yellow
+    local C_DIM=$'\e[90m'        # dim
+    local C_RST=$'\e[0m'
+
+    cat <<EOF
+
+  ${C_HEAD}Custom commands cheatsheet${C_RST}
+
+  ${C_HEAD}NAVIGATION${C_RST}
+    ${C_CMD}c <dir>${C_RST}            cd into dir, clear, ls
+    ${C_CMD}sl${C_RST}                 jump to ~/stimuler
+    ${C_CMD}fl${C_RST} ${C_DIM}[subdir]${C_RST}        jump to ~/stimuler/flutter-app  ${C_DIM}(tab-completes subdirs)${C_RST}
+    ${C_CMD}bk${C_RST} ${C_DIM}[subdir]${C_RST}        jump to ~/stimuler/backend-api  ${C_DIM}(tab-completes subdirs)${C_RST}
+    ${C_CMD}doc${C_RST}                jump to ~/Documents
+    ${C_CMD}dow${C_RST}                jump to ~/Downloads
+    ${C_CMD}..${C_RST}                 cd ..
+
+  ${C_HEAD}GIT${C_RST}
+    ${C_CMD}gl${C_RST}                 git log
+    ${C_CMD}gt${C_RST}                 git status
+    ${C_CMD}gf${C_RST}                 git fetch
+
+  ${C_HEAD}GIT WORKTREES${C_RST}
+    ${C_CMD}gwa <branch>${C_RST}       create a worktree under .worktrees/, switch to it
+    ${C_CMD}gwd${C_RST}                remove current worktree, return to main
+    ${C_CMD}mkwt <name> <dir>${C_RST}  add a directory shortcut  ${C_DIM}(e.g. mkwt fl ~/stimuler/flutter-app)${C_RST}
+    ${C_CMD}rmwt <name>${C_RST}        remove a directory shortcut
+    ${C_CMD}lswt${C_RST}               list directory shortcuts
+
+  ${C_HEAD}JOURNAL${C_RST}  ${C_DIM}(manual, vim-based, auto-git-commit)${C_RST}
+    ${C_CMD}jl${C_RST} ${C_DIM}[+/-N]${C_RST}          open today's journal in vim  ${C_DIM}(or N days offset)${C_RST}
+    ${C_CMD}jls${C_RST} ${C_DIM}[N]${C_RST}            list last N journal entries  ${C_DIM}(default 5)${C_RST}
+    ${C_CMD}jlg${C_RST} ${C_DIM}[from] [to] 'term'${C_RST}  grep journal entries within date range
+
+  ${C_HEAD}FILE OPS${C_RST}
+    ${C_CMD}mkd <dir>${C_RST}          mkdir + cd into it
+    ${C_CMD}files${C_RST}              show file types and media duration in cwd
+    ${C_CMD}gc${C_RST}                 clone git repo from clipboard URL into organized dir
+    ${C_CMD}trimFilenames${C_RST}      remove common prefix/suffix from multiple filenames
+
+  ${C_HEAD}MEDIA${C_RST}  ${C_DIM}(URL on clipboard)${C_RST}
+    ${C_CMD}ym${C_RST}                 yt-dlp audio download
+    ${C_CMD}yv${C_RST}                 yt-dlp video download
+
+  ${C_HEAD}EDIT-AND-RELOAD${C_RST}
+    ${C_CMD}zshrc${C_RST}              vim ~/.zshrc, exec zsh
+    ${C_CMD}aliases${C_RST}            vim ~/.zsh_aliases, exec zsh
+    ${C_CMD}zshfunctions${C_RST}       vim ~/.zsh_functions, exec zsh
+
+  ${C_HEAD}IP${C_RST}
+    ${C_CMD}myip${C_RST}               local IP  ${C_DIM}(copies to clipboard)${C_RST}
+    ${C_CMD}pubip${C_RST}              public IP  ${C_DIM}(copies to clipboard)${C_RST}
+
+  ${C_HEAD}CLAUDE${C_RST}  ${C_DIM}(slash commands run inside Claude Code)${C_RST}
+    ${C_CMD}cld${C_RST}                shell alias for ${C_DIM}claude --dangerously-skip-permissions${C_RST}
+    ${C_CMD}/eod${C_RST}               append today's work to ~/vaults/stimuler/Daily Log.md
+    ${C_CMD}/kb-update <topic>${C_RST} update Obsidian KB pages on a topic
+    ${C_CMD}/codex-plan-review${C_RST} send current plan to Codex for critique  ${C_DIM}(needs codex CLI)${C_RST}
+
+EOF
+}
+# ------------------------------------------------------------------------------

@@ -4,86 +4,115 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Repository Overview
 
-This is a personal dotfiles repository for macOS. It configures a Zsh environment with oh-my-zsh and custom functions, and manages Claude Code configuration. Files are symlinked from this repo into `~`.
+Personal dotfiles repository for macOS (forked from `akshatbaranwal/dotfiles`). Configures a Zsh environment with oh-my-zsh + Powerlevel10k, manages Claude Code configuration, and ships Rohit-specific helpers like a daily-log + Obsidian knowledge-base workflow. Files are symlinked from this repo into `~` via `install.sh`.
+
+Upstream remote points at the original repo so future updates can be pulled with `git fetch upstream && git rebase upstream/main`.
 
 ## Structure
 
 ```
-.zshrc                              → ~/.zshrc
-.zsh_aliases                        → ~/.zsh_aliases
-.zsh_functions                      → ~/.zsh_functions
-.zsh/completions/_lv                → ~/.zsh/completions/_lv
-.claude/settings.json               → ~/.claude/settings.json
-.claude/settings.local.json         → ~/.claude/settings.local.json
-.claude/statusline-command.sh       → ~/.claude/statusline-command.sh
+.zshrc                                  → ~/.zshrc
+.zsh_aliases                            → ~/.zsh_aliases
+.zsh_functions                          → ~/.zsh_functions
+.zsh/completions/_lv                    → ~/.zsh/completions/_lv
+.claude/settings.json                   → ~/.claude/settings.json
+.claude/statusline-command.sh           → ~/.claude/statusline-command.sh
 .claude/hooks/explore-model-override.sh → ~/.claude/hooks/explore-model-override.sh
 .claude/commands/codex-plan-review.md   → ~/.claude/commands/codex-plan-review.md
-ec2_list.py                         (standalone script)
+.claude/commands/eod.md                 → ~/.claude/commands/eod.md
+.claude/commands/kb-update.md           → ~/.claude/commands/kb-update.md
+ec2_list.py                             (kept upstream — NOT symlinked, not used)
+install.sh                              (idempotent installer)
+```
+
+State files NOT tracked here (per-machine):
+
+```
+~/.zsh_worktrees                          (seeded by install.sh, managed via mkwt/rmwt)
+~/journal/                                (created by install.sh, local git, no remote)
+~/vaults/stimuler/Daily Log.md            (seeded by install.sh)
+~/vaults/stimuler/Architecture.md         (seeded by install.sh)
+~/.p10k.zsh                               (run `p10k configure` after install)
 ```
 
 ## Claude Code Configuration
 
-- `settings.json` — Main config: permissions, hook bindings, env vars (agent teams enabled), status line config
-- `settings.local.json` — Machine-specific permission overrides
-- `hooks/explore-model-override.sh` — PreToolUse hook that overrides the Explore subagent model from haiku to opus
-- `commands/codex-plan-review.md` — Custom `/codex-plan-review` slash command that orchestrates a 5-phase plan review with OpenAI Codex (GPT-5.3 xhigh)
-- `statusline-command.sh` — Custom status line showing user@host, cwd, git branch, model name, and context usage
+- `settings.json` — Curated permissions baseline (git/python/curl/grep/etc.), agent teams enabled, p10k statusline, hook bindings
+- `hooks/explore-model-override.sh` — PreToolUse hook that overrides Explore subagent model from haiku → opus
+- `commands/codex-plan-review.md` — `/codex-plan-review` slash command (5-phase review with Codex GPT-5.3 xhigh — requires `codex` CLI installed)
+- `commands/eod.md` — `/eod` slash command, appends today's commits + PRs + narrative to `~/vaults/stimuler/Daily Log.md`
+- `commands/kb-update.md` — `/kb-update` slash command, creates/updates Obsidian KB pages and the Architecture MOC
+- `statusline-command.sh` — Status line: `user@host  cwd  (branch*)  [model]  (ctx: X%)`
 
 ## Key Commands
 
-### Git Worktree Management
-- `gwa <branch>` - Creates and switches to a git worktree for the specified branch
-- `gwd` - Removes the current worktree and returns to the main branch
+Run `cheat` in the shell for the full categorized cheatsheet. Highlights:
 
-### Journal System
-- `jl [+/-days]` - Opens journal entry in vim (defaults to today, auto-commits to git)
-- `jls [num]` - Lists recent journal entries (default: 30)
-- `jlg [date_range] 'term'` - Searches journal entries
+### Git Worktrees
+- `gwa <branch>` — create + switch to a git worktree under `.worktrees/`
+- `gwd` — remove the current worktree, return to main
 
-### AWS EC2 Management
-- `ec2ls` - Lists all EC2 instances across regions with metadata
-- `ec2start <name> <region>` - Starts an EC2 instance
-- `ec2stop <name> <region>` - Stops an EC2 instance
-- `ec2reboot <name> <region>` - Reboots an EC2 instance
+### Directory Shortcut Manager
+- `mkwt <name> <dir>` — register a directory shortcut with autocomplete (e.g. `mkwt fl ~/stimuler/flutter-app`)
+- `rmwt <name>` — remove a shortcut
+- `lswt` — list registered shortcuts
+- Shortcuts live in `~/.zsh_worktrees`. Default seed: `fl` → flutter-app, `bk` → backend-api.
 
-## Architecture
+### Manual Journal (vim-based)
+- `jl [+/-N]` — open today's journal in vim (or N days offset). Auto-git-commits on save.
+- `jls [N]` — list last N journal entries
+- `jlg [from] [to] 'term'` — grep journal entries within a date range
+- Journal lives at `~/journal/` with a local git repo (no remote).
 
-The repository mirrors the home directory structure. All files are manually symlinked to `~`.
+### Daily Log + Knowledge Base (Claude slash commands)
+- `/eod` — appends today's commits/PRs/narrative to `~/vaults/stimuler/Daily Log.md` (one rolling file, headings per day)
+- `/kb-update [topic]` — creates/updates feature deep-dive pages in the Obsidian vault and links them from `Architecture.md`
+
+## Architecture Notes
+
+The repository mirrors the home directory structure. `install.sh` is the single source of truth for symlink layout.
 
 ### Zsh
-- `.zshrc` - Main Zsh configuration that sources aliases and functions, manages oh-my-zsh, and initializes development environments
-- `.zsh_aliases` - Simple command shortcuts and aliases
-- `.zsh_functions` - Complex shell functions for various tasks
+- `.zshrc` — main config: oh-my-zsh + Powerlevel10k, plugin list, sources `.zsh_functions` + `.zsh_aliases`. Tools-not-installed (pyenv, nvm, chruby, sdkman, cargo, ZVM, Postgres.app, gcloud SDK) are commented out — uncomment as you install them.
+- `.zsh_aliases` — directory shortcuts, fvm wrappers, common command aliases
+- `.zsh_functions` — ~85kb of functions: journal, git worktrees, directory shortcut manager, media downloads, file ops, the `cheat` command
 
-### Claude Code
-- `.claude/` - Claude Code settings, hooks, custom commands, and status line script (see Claude Code Configuration above)
+### Path conventions
+- Stimuler dirs: `~/stimuler/flutter-app`, `~/stimuler/backend-api`
+- Obsidian vault: `~/vaults/stimuler/`
+- Manual journal: `~/journal/`
+- fvm: `~/fvm/bin/`
 
 ## Important Functions
 
-### Media Download
-- `ym` - Downloads audio from YouTube URL in clipboard using yt-dlp
-- `yv` - Downloads video from YouTube URL in clipboard
+### Media Download (clipboard URL)
+- `ym` — download audio from YouTube URL on clipboard (yt-dlp)
+- `yv` — download video
 
 ### File Operations
-- `gc` - Clones git repository from clipboard URL into organized directory structure
-- `mkd` - Creates directory and changes into it
-- `files` - Analyzes file types and media duration in current directory
-- `trimFilenames` - Removes common prefix/suffix from multiple filenames
+- `gc` — clone git repo from clipboard URL into organized directory structure
+- `mkd` — create directory and cd into it
+- `files` — analyze file types and media duration in current directory
+- `trimFilenames` — remove common prefix/suffix from multiple filenames
 
 ### Development
-- Flutter/Dart commands use `fvm` wrapper for version management
-- Multiple language version managers: pyenv (Python), nvm (Node.js), rbenv (Ruby)
-- Docker, Kubernetes, and Google Cloud CLI tools are configured
-
-## Navigation Shortcuts
-
-Key project directories are aliased:
-- `sl` → ~/stimuler
-- `fl` → ~/stimuler/flutt
-- `bk` → ~/stimuler/backend
+- Flutter/Dart commands use `fvm` wrapper (`alias flutter='fvm flutter'`)
+- `rbenv` for Ruby version management
+- `bun` for JS package management
 
 ## Notes
 
-- Journal entries are stored in `~/journal/` with git auto-commit functionality
-- Git worktrees are created under `.worktrees/` in the repository root
-- The configuration uses Powerlevel10k theme with custom prompt settings
+- Journal entries are in `~/journal/` with auto-commit (no remote until you create one)
+- Git worktrees are created under `.worktrees/` in the working repo
+- The configuration uses Powerlevel10k — run `p10k configure` after the first `install.sh`
+- Backups of pre-existing dotfiles are stored at `~/.dotfiles-backup-<timestamp>/`
+
+## Pulling upstream updates
+
+```bash
+cd ~/dotfiles
+git fetch upstream
+git checkout main && git merge upstream/main
+git checkout rohit-customizations && git rebase main
+# resolve any conflicts manually
+```
